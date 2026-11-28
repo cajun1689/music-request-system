@@ -172,8 +172,8 @@ export class LightingController {
     this.openingTrack = openingTrack;
     this.emit({ timer: reply.timer, colors: reply.colors, opening: reply.opening }); return this.getStatus();
   }
-  async control(action: "stop" | "white"): Promise<LightingStatus> {
-    if (action !== "stop" && action !== "white") throw new Error("Unknown lighting control");
+  async control(action: "stop" | "white" | "fog"): Promise<LightingStatus> {
+    if (action !== "stop" && action !== "white" && action !== "fog") throw new Error("Unknown lighting control");
     if (this.utilityBusy) throw new Error("A lighting control is still finishing");
     this.utilityBusy = true;
     const temporary = !this.current.enabled;
@@ -190,10 +190,18 @@ export class LightingController {
         claimed = true;
       } else if (!this.owned) throw new Error("Acquire lighting control first, or use the booth buttons");
       if (epoch !== this.epoch || !this.network || !this.current.address) throw new Error("Lighting connection changed");
+      if (action === "fog") {
+        const probe = await this.request("hello", this.current.address, this.network, "fog");
+        if (probe.result !== "fog_ready") throw new Error("Install the Fog Burst update on the booth MA first.");
+        if (epoch !== this.epoch || !this.network || !this.current.address) throw new Error("Lighting connection changed");
+      }
       const reply = await this.request(action, this.current.address, this.network);
       if (epoch !== this.epoch) throw new Error("Lighting connection changed");
-      if (reply.result !== (action === "stop" ? "stopped" : "white")) throw new Error(`MA: ${reply.result}`);
-      this.openingTrack = null;
+      const expected = { stop: "stopped", white: "white", fog: "fog_started" }[action];
+      if (reply.result === "fog_busy") throw new Error("The booth already has a fog burst running.");
+      if (reply.result === "fog_master_low") throw new Error("Full fog requires the booth grand master at 100%.");
+      if (reply.result !== expected) throw new Error(`MA: ${reply.result}`);
+      if (action !== "fog") this.openingTrack = null;
       this.emit({ timer: reply.timer, colors: reply.colors, opening: reply.opening, error: null });
     } finally {
       if (temporary && epoch === this.epoch) {

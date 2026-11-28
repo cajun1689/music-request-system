@@ -18,3 +18,11 @@ test('Stop can interrupt a pending Start without its cancellation replacing the 
  await f.click('lighting-stop');reject(new Error('start_cancelled'));await start;
  assert.equal(f.node('lighting-error').style.display,'none');assert.equal(f.node('lighting-start').disabled,false);
 });
+
+test('fog button sends one action and waits for booth acknowledgement',async()=>{
+ let count=0,complete;const f=fixture({fogBurst:()=>{count++;return new Promise(r=>{complete=r;});}});
+ await Promise.resolve();const first=f.click('lighting-fog');await f.click('lighting-fog');
+ assert.equal(count,1);assert.equal(f.node('lighting-fog').disabled,true);assert.equal(f.node('lighting-fog-feedback').textContent,'');
+ complete(f.state);await first;assert.match(f.node('lighting-fog-feedback').textContent,/accepted/);
+ f.update({...f.state,state:'standby'});assert.equal(f.node('lighting-fog').disabled,true);
+});

@@ -145,3 +145,13 @@ test('discovery chooses the actual MA subnet even when a virtual-adapter nonce r
  let selected=null;const c=new LightingController({replyPort:0,commandPort:server.address().port,networkInterfaces:()=>[virtual,physical],onStatus:()=>{},connectors:{start:async(n)=>{selected=n;},stop:async()=>{}}});t.after(()=>c.disable());
  await c.enable();assert.equal(c.getStatus().state,'ready');assert.equal(selected.address,local.address);assert.deepEqual(replies,[local.address]);await c.disable();
 });
+
+test('fog checks booth capability before sending, keeps opening track and accepts only an acknowledged burst',async()=>{
+ const c=new LightingController({connectors:{start:async()=>{},stop:async()=>{}},onStatus:()=>{}});
+ c.current={...c.getStatus(),enabled:true,state:'ready',address:'10.10.1.241'};c.network={address:'10.10.1.71'};c.owned=true;c.openingTrack='one';
+ const sent=[];let capability='hello',action='fog_started';
+ c.request=async(op,_,__,payload)=>{sent.push([op,payload]);return{result:op==='hello'?capability:action,timer:true,colors:true,opening:true};};
+ await assert.rejects(c.control('fog'),/Install the Fog Burst/);assert.deepEqual(sent,[['hello','fog']]);
+ capability='fog_ready';await c.control('fog');assert.equal(c.openingTrack,'one');assert.equal(sent.at(-1)[0],'fog');
+ action='fog_busy';await assert.rejects(c.control('fog'),/already has a fog burst/);
+});

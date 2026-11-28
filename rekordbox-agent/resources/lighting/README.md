@@ -56,3 +56,9 @@ Run each architecture's execution checks on its native build host. Intel tests r
 Allow DJ Bridge to find devices on the local network when macOS asks. Version 1.14.1 assigns stable app-specific executable UUIDs before signing, avoiding the stock Electron identity collision described in Apple TN3179. If MA is reachable in a browser but Bridge reports an unreachable host, check System Settings → Privacy & Security → Local Network for DJ Bridge. Do not disable the Mac firewall or unrelated privacy protections.
 
 Version 1.14.2 selects the physical lighting adapter by the MA reply subnet. The Gaslight native profile accepts reply addresses only on 10.10.1.0/24 to prevent queued OSC replies being redirected by unrelated virtual adapters.
+
+### Titan H4 fog burst
+
+Import **Install DJ Bridge Fog Burst.xml** in an unused grandMA3 plugin slot and run it on the Gaslight XT after the club looks updates. Back up the show first and clear or store programmer edits. The installer checks the verified 7% club controller and reserves Sequence 699. Check **Gaslight-Fog-Install.txt** for PASS, then save the show. Importing and running the installer does not trigger fog.
+
+In DJ Bridge, **Fog Burst · 100% for 30s** starts a console-timed full-output overlay. The grand master must be at 100%. The fog cue releases back to the current normal haze fader. Repeated presses do not extend it. Stop Show and White Only end the burst and turn normal haze off. Music connectors may be off; the button can borrow a short control lease. The booth and Bridge both need this update for the button.

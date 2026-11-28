@@ -21,6 +21,10 @@ hostname='CWXT-E9A9VF8LTU'
 root={ManetSocket={Showfile='Gaslight_Club_Live',Get=function(_,k)return hostname end}}
 function Root()return root end
 function Cmd(s)
+ if s:find(';',1,true)then
+  for piece in s:gmatch('[^;]+')do Cmd(piece:match('^%s*(.-)%s*$'))end
+  return 'OK'
+ end
  commands[#commands+1]=s
  local id,v=s:match('^FaderMaster Sequence (%d+) At ([%d.]+)$');if id then object('Sequence '..id).master=tonumber(v)end
  v=s:match('^FaderMaster Master 2.1 At ([%d.]+)$');if v then object('Master 2.1').master=tonumber(v)end
@@ -166,4 +170,33 @@ test('normal handoff settles PAR depth after the timer selector primes a full-de
  function Cmd(s)local result=old(s);if s=='Go+ Macro 3701'then Timer(function()object('Sequence 114').temp=100 end,1.2,1)end;return result end
  request('claim',owner,string.rep('1',32));request('start',owner,string.rep('2',32));advance(34)
  assert(object('Sequence 114').temp==30 and object('Sequence 18').master==50)
+`));
+
+const rig = `
+ object('Sequence 698').Name='HAZE - TITAN H4'
+ object('Sequence 699').Name='TITAN H4 - 30 SECOND BURST'
+ object('Sequence 698').master=50;object('Sequence 698').active=true
+ request('claim',owner,string.rep('1',32))
+`;
+test('full fog uses only the timed overlay, ignores repeat/foreign requests and ends after Bridge disconnects',()=>run(rig+`
+ request('hello',owner,string.rep('2',32),'fog');assert(lastReply:find('|fog_ready|',1,true))
+ request('fog',other,string.rep('3',32));assert(lastReply:find('|not_owner|',1,true))
+ request('fog',owner,string.rep('4',32));assert(lastReply:find('|fog_started|',1,true))
+ advance(10);request('fog',owner,string.rep('5',32));assert(lastReply:find('|fog_busy|',1,true))
+ request('fog',owner,string.rep('4',32));assert(lastReply:find('|fog_started|',1,true))
+ request('release',owner,string.rep('6',32));advance(29.9);assert(object('Sequence 699').active)
+ object('Sequence 698').master=33.333;advance(30.01)
+ assert(not object('Sequence 699').active and object('Sequence 698').active and object('Sequence 698').master==33.333)
+ local calls=0;for _,c in ipairs(commands)do if c=='Goto Cue 1 Sequence 699'then calls=calls+1 end end;assert(calls==1)
+`));
+test('missing fog setup and reduced grand master fail without raising intensity',()=>run(rig+`
+ object('Sequence 699').Name='OTHER'
+ request('fog',owner,string.rep('2',32));assert(lastReply:find('|fog_unavailable|',1,true))
+ object('Sequence 699').Name='TITAN H4 - 30 SECOND BURST';object('Master 2.1').master=50
+ request('fog',owner,string.rep('3',32));assert(lastReply:find('|fog_master_low|',1,true))
+ assert(not object('Sequence 699').active and object('Master 2.1').master==50)
+`));
+for (const action of ['stop','white']) test(action+' cancels fog immediately, with no delayed restoration',()=>run(rig+`
+ request('fog',owner,string.rep('2',32));advance(5);bridge(nil,'manual_${action}');assert(not object('Sequence 699').active)
+ advance(35);assert(not object('Sequence 699').active and not object('Sequence 698').active)
 `));

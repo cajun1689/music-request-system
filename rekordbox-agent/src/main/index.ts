@@ -1416,6 +1416,10 @@ ipcMain.handle("lighting-stop", () => {
   if (!lighting) throw new Error("Lighting is unavailable");
   return lighting.control("stop");
 });
+ipcMain.handle("lighting-fog", () => {
+  if (!lighting) throw new Error("Lighting is unavailable");
+  return lighting.control("fog");
+});
 ipcMain.handle("lighting-white", () => {
   if (!lighting) throw new Error("Lighting is unavailable");
   return lighting.control("white");
