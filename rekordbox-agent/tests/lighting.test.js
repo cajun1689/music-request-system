@@ -155,3 +155,33 @@ test('fog checks booth capability before sending, keeps opening track and accept
  capability='fog_ready';await c.control('fog');assert.equal(c.openingTrack,'one');assert.equal(sent.at(-1)[0],'fog');
  action='fog_busy';await assert.rejects(c.control('fog'),/already has a fog burst/);
 });
+
+test('Early Clean verifies the booth before sending and clears the opening track only after acknowledgement', async ()=>{
+ const c=new LightingController({connectors:{start:async()=>{},stop:async()=>{}},onStatus:()=>{}});
+ c.current={...c.getStatus(),enabled:true,state:'ready',address:'10.10.1.241'};c.network={address:'10.10.1.79'};c.owned=true;c.openingTrack='one';
+ const sent=[];let capability='hello',result='early_clean_check_failed';
+ c.request=async(op,_,__,payload)=>{sent.push([op,payload]);return {result:op==='hello'?capability:result,timer:false,colors:false,opening:false};};
+ await assert.rejects(c.startClub('early_clean'),/Install the Early Clean/);assert.deepEqual(sent,[['hello','early_clean']]);
+ capability='early_clean_ready';await assert.rejects(c.startClub('early_clean'),/early_clean_check_failed/);assert.equal(c.openingTrack,'one');
+ result='early_clean';await c.startClub('early_clean');assert.equal(c.openingTrack,null);assert.equal(sent.at(-1)[0],'early_clean');
+});
+test('Stop during the Early Clean compatibility check prevents the pending scene from starting',async()=>{
+ const c=new LightingController({connectors:{start:async()=>{},stop:async()=>{}},onStatus:()=>{}});
+ c.current={...c.getStatus(),enabled:true,state:'ready',address:'10.10.1.241'};c.network={address:'10.10.1.79'};c.owned=true;
+ let answer;const sent=[];
+ c.request=async(op)=>{sent.push(op);if(op==='hello')return new Promise(r=>{answer=r;});return {result:'stopped',opening:false,timer:false,colors:false};};
+ const opening=c.startClub('early_clean');await c.control('stop');answer({result:'early_clean_ready'});await assert.rejects(opening,/superseded/);
+ assert.deepEqual(sent,['hello','stop']);
+});
+
+test('Early Clean enables tempo input from Off and returns it to Off if the booth lacks the scene', async ()=>{
+ for (const supported of [true,false]) {
+  const c=new LightingController({connectors:{start:async()=>{},stop:async()=>{}},onStatus:()=>{}});
+  let enables=0,disables=0;
+  c.enable=async()=>{enables++;c.current={...c.current,enabled:true,state:'ready',address:'10.10.1.241'};c.network={address:'10.10.1.79'};c.owned=true;return c.getStatus();};
+  c.disable=async()=>{disables++;c.current.enabled=false;return c.getStatus();};
+  c.request=async(op)=>({result:op==='hello'?(supported?'early_clean_ready':'hello'):'early_clean',timer:false,colors:false,opening:false});
+  if(supported) await c.startClub('early_clean'); else await assert.rejects(c.startClub('early_clean'),/Install the Early Clean/);
+  assert.equal(enables,1);assert.equal(disables,supported?0:1);assert.equal(c.getStatus().enabled,supported);
+ }
+});

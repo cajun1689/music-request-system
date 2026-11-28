@@ -28,6 +28,7 @@
     el('lighting-detail').textContent = lines.join('\n');
     el('lighting-remote').disabled = pending || !s.address;
     el('lighting-start').disabled = pending || (s.enabled && s.state !== 'ready');
+    el('lighting-early-clean').disabled = el('lighting-start').disabled;
     el('lighting-stop').disabled = s.enabled && s.state === 'standby';
     el('lighting-fog').disabled = pending || (s.enabled && !['ready', 'migration'].includes(s.state));
     el('lighting-white').disabled = pending || (s.enabled && !['ready', 'migration'].includes(s.state));
@@ -41,14 +42,20 @@
     el('lighting-error').textContent = error || '';
     el('lighting-error').style.display = error ? 'block' : 'none';
   }
-  async function action(fn, interrupt = false) {
+  async function action(fn, interrupt = false, feedback = '') {
     if (pending && !interrupt) return;
     const mine = ++revision;
-    el('lighting-fog-feedback').textContent = '';
+    el('lighting-action-feedback').textContent = '';
     actionError = null;
     pending = true; if (state) update(state);
     let failure = null;
-    try { const result = await fn(); if (result && mine === revision) state = result; }
+    try {
+      const result = await fn();
+      if (result && mine === revision) {
+        state = result;
+        el('lighting-action-feedback').textContent = feedback;
+      }
+    }
     catch (error) { failure = error.message || String(error); }
     finally {
       if (mine !== revision) return;
@@ -63,11 +70,8 @@
   el('lighting-find').addEventListener('click', () => action(() => bridge.findLighting(el('lighting-address').value)));
   el('lighting-start').addEventListener('click', () => action(() => bridge.startClubNight()));
   el('lighting-stop').addEventListener('click', () => action(() => bridge.stopClubShow(), true));
-  el('lighting-fog').addEventListener('click', () => action(async () => {
-    const result = await bridge.fogBurst();
-    el('lighting-fog-feedback').textContent = 'Booth accepted the 30s burst.';
-    return result;
-  }));
+  el('lighting-fog').addEventListener('click', () => action(() => bridge.fogBurst(), false, 'Booth accepted the 30s burst.'));
+  el('lighting-early-clean').addEventListener('click', () => action(() => bridge.startEarlyClean(), false, 'Booth started Early Clean.'));
   el('lighting-white').addEventListener('click', () => action(() => bridge.whiteOnly()));
   el('lighting-remote').addEventListener('click', () => action(() => bridge.openLightingRemote()));
   el('lighting-normal').addEventListener('click', () => action(() => bridge.finishLightingOpening()));

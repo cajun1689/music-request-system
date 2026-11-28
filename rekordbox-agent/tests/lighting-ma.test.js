@@ -200,3 +200,38 @@ for (const action of ['stop','white']) test(action+' cancels fog immediately, wi
  request('fog',owner,string.rep('2',32));advance(5);bridge(nil,'manual_${action}');assert(not object('Sequence 699').active)
  advance(35);assert(not object('Sequence 699').active and not object('Sequence 698').active)
 `));
+
+const earlyScene = `
+ object('Sequence 697').Name='EARLY CLEAN - SHEHDS'
+ object('Sequence 697').SpeedMaster='A9 Club BPM'
+ object('Macro 9563.1').Command="Plugin 930 'manual_early_clean'"
+`;
+test('Early Clean probes without lighting output and requires the current owner and matching scene',()=>run(rig+earlyScene+`
+ local n=#commands;request('hello',other,string.rep('2',32),'early_clean')
+ assert(lastReply:find('|early_clean_ready|',1,true) and #commands==n+1)
+ request('early_clean',other,string.rep('3',32));assert(lastReply:find('|not_owner|',1,true))
+ object('Macro 9563.1').Command='Changed'
+ request('hello',owner,string.rep('4',32),'early_clean');assert(lastReply:find('|early_clean_unavailable|',1,true))
+ request('early_clean',owner,string.rep('5',32));assert(lastReply:find('|early_clean_unavailable|',1,true))
+ assert(not object('Sequence 697').active and #commands==n+4)
+`));
+test('Early Clean acknowledges actual playback once, cancels the opening, and releases on White, Start or Stop',()=>run(rig+earlyScene+`
+ request('start',owner,string.rep('2',32));advance(1.5)
+ local nonce=string.rep('3',32)
+ request('early_clean',owner,nonce);request('early_clean',owner,nonce)
+ advance(3);assert(lastReply:find('|early_clean|',1,true) and object('Sequence 697').active)
+ request('early_clean',owner,nonce)
+ local count=0;for _,c in ipairs(commands)do if c=='Goto Cue 1 Sequence 697' then count=count+1 end end
+ assert(count==1);advance(34);assert(not object('Sequence 160').active and not object('Sequence 698').active)
+ bridge(nil,'manual_white');advance(36);assert(not object('Sequence 697').active)
+ bridge(nil,'manual_early_clean');advance(38);assert(object('Sequence 697').active)
+ bridge(nil,'manual_start');advance(40);assert(not object('Sequence 697').active)
+ bridge(nil,'manual_early_clean');advance(42);bridge(nil,'manual_stop');advance(45)
+ assert(not object('Sequence 697').active and object('Master 2.1').master==0)
+`));
+test('Stop supersedes a remote Early Clean during its fade and cancels its pending acknowledgement',()=>run(rig+earlyScene+`
+ local n=string.rep('2',32);request('early_clean',owner,n);advance(.6)
+ bridge(nil,'manual_stop');assert(lastReply:find('|early_clean_cancelled|',1,true))
+ advance(5);assert(not object('Sequence 697').active and object('Master 2.1').master==0)
+ request('early_clean',owner,n);assert(lastReply:find('|early_clean_cancelled|',1,true))
+`));

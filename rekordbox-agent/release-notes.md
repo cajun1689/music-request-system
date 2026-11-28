@@ -1,3 +1,3 @@
-DJ Bridge 1.14.4 adds **Fog Burst · 100% for 30s** to Club Lighting.
+DJ Bridge 1.14.5 adds **Early Clean** to Club Lighting, next to White Only. It starts the same scene as the Gaslight XT touchscreen and enables music sync for the DJ tempo. Six SHEHDS movers hold white, six hold pale gold, and each sweep takes 32 beats. The other club fixtures stay dark.
 
-Install the matching Fog Burst update on the Gaslight XT. The console times the burst and releases it back to the haze fader after 30 seconds, including when Bridge disconnects. Stop Show and White Only cancel the burst. Repeated presses during a burst keep its original end time. Club Night retains its 7% haze startup and native touchscreen Start.
+The app confirms that the booth supports Early Clean before starting it. **Start Club Night**, **White Only**, or **Stop Show** exits the scene.

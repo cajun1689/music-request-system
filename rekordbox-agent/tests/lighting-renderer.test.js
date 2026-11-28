@@ -22,7 +22,19 @@ test('Stop can interrupt a pending Start without its cancellation replacing the 
 test('fog button sends one action and waits for booth acknowledgement',async()=>{
  let count=0,complete;const f=fixture({fogBurst:()=>{count++;return new Promise(r=>{complete=r;});}});
  await Promise.resolve();const first=f.click('lighting-fog');await f.click('lighting-fog');
- assert.equal(count,1);assert.equal(f.node('lighting-fog').disabled,true);assert.equal(f.node('lighting-fog-feedback').textContent,'');
- complete(f.state);await first;assert.match(f.node('lighting-fog-feedback').textContent,/accepted/);
+ assert.equal(count,1);assert.equal(f.node('lighting-fog').disabled,true);assert.equal(f.node('lighting-action-feedback').textContent,'');
+ complete(f.state);await first;assert.match(f.node('lighting-action-feedback').textContent,/accepted/);
  f.update({...f.state,state:'standby'});assert.equal(f.node('lighting-fog').disabled,true);
+});
+
+test('Early Clean waits for booth confirmation and preserves Stop priority',async()=>{
+ let finish, calls=0;
+ const f=fixture({startEarlyClean:()=>{calls++;return new Promise(r=>{finish=r;});}});
+ await Promise.resolve();
+ const first=f.click('lighting-early-clean');await f.click('lighting-early-clean');
+ assert.equal(calls,1);assert.equal(f.node('lighting-action-feedback').textContent,'');
+ finish(f.state);await first;assert.match(f.node('lighting-action-feedback').textContent,/started Early Clean/);
+ const pending=f.click('lighting-early-clean');await f.click('lighting-stop');finish(f.state);await pending;
+ assert.equal(f.node('lighting-action-feedback').textContent,'');
+ f.update({...f.state,state:'standby'});assert.equal(f.node('lighting-early-clean').disabled,true);
 });

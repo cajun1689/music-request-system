@@ -62,3 +62,9 @@ Version 1.14.2 selects the physical lighting adapter by the MA reply subnet. The
 Import **Install DJ Bridge Fog Burst.xml** in an unused grandMA3 plugin slot and run it on the Gaslight XT after the club looks updates. Back up the show first and clear or store programmer edits. The installer checks the verified 7% club controller and reserves Sequence 699. Check **Gaslight-Fog-Install.txt** for PASS, then save the show. Importing and running the installer does not trigger fog.
 
 In DJ Bridge, **Fog Burst · 100% for 30s** starts a console-timed full-output overlay. The grand master must be at 100%. The fog cue releases back to the current normal haze fader. Repeated presses do not extend it. Stop Show and White Only end the burst and turn normal haze off. Music connectors may be off; the button can borrow a short control lease. The booth and Bridge both need this update for the button.
+
+### Early Clean
+
+**Club Lighting → Early Clean** starts the same 12-mover white-and-pale-gold scene as the booth touchscreen. Bridge enables music sync and waits for the XT to confirm playback. The A9 tempo master sets the 32-beat sweep. Start Club Night, White Only, and Stop Show exit the scene.
+
+For an XT already running the touchscreen scene, back up the current show, import **Install DJ Bridge Early Clean.xml** into a free plugin slot, and run it. Check **DJ-Bridge-Early-Clean-Install.txt** for PASS and save the production show. The installer checks the existing scene and controller before it writes. It leaves the scene idle during installation.

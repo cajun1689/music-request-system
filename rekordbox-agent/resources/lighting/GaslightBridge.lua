@@ -85,6 +85,22 @@ local function startClubHaze()
  end
 end
 local function level(id,value)local v=o('Sequence '..id):GetFader({token='FaderMaster'});return math.abs(v-value)<.1 end
+local function earlyCleanReady()
+ local s=o('Sequence 697')
+ return s and s.Name=='EARLY CLEAN - SHEHDS' and s.SpeedMaster=='A9 Club BPM' and
+  o('Sequence 697 Cue 1') and o('Macro 9563.1') and o('Macro 9563.1').Command=="Plugin 930 'manual_early_clean'"
+end
+local pendingEarlyClean
+local function cancelEarlyCleanRequest()
+ if not pendingEarlyClean then return end
+ local n=pendingEarlyClean.nonce
+ recent[n]='early_clean_cancelled';reply(n,recent[n],pendingEarlyClean.ip)
+ pendingEarlyClean=nil
+end
+local function releaseEarlyClean()
+ local h=o('Sequence 697')
+ if h and h.Name=='EARLY CLEAN - SHEHDS' and h:HasActivePlayback()then command('Off Sequence 697')end
+end
 local function clubstart(nonce,ip,who)
  local function allowed()
   return showname()==SHOW and station()==STATION and(not who or(owner==who and Time()<expires))
@@ -94,13 +110,14 @@ local function clubstart(nonce,ip,who)
  for _,p in ipairs({901,902,903,905,920})do if not o('Plugin '..p)then reply(nonce,'missing_show_objects',ip);return end end
  for _,x in ipairs({{101,13},{102,13},{103,13},{111,8},{112,8},{113,8},{114,8},{121,12}})do if not o('Sequence '..x[1]..' Cue '..x[2])then reply(nonce,'missing_show_objects',ip);return end end
  if not o('Macro 5')or not o('Macro 3701')then reply(nonce,'missing_show_objects',ip);return end
+ cancelEarlyCleanRequest()
  starting=true
  opening=true
  generation=generation+1
  local mine=generation
  pendingStart=nonce and{nonce=nonce,ip=ip}or nil
  local ok=pcall(function()
-  stopHaze()
+  releaseEarlyClean();stopHaze()
   command('Off Sequence 160');command('Flash Off Sequence 131 Thru 134');command('Off Sequence 131 Thru 134')
   -- The venue audit found the old absolute aim overlay active at partial Temp.
   -- Release it so the calibrated base and forward IMRELAX phasers own position.
@@ -157,16 +174,19 @@ local function clubstart(nonce,ip,who)
  end,.4,1)
 end
 local function utility(action,nonce,ip)
+ cancelEarlyCleanRequest()
+ if action=='early_clean' and nonce then pendingEarlyClean={nonce=nonce,ip=ip} end
  generation=generation+1;local mine=generation
  starting=false;opening=false
  if pendingStart then
   recent[pendingStart.nonce]='start_cancelled';reply(pendingStart.nonce,'start_cancelled',pendingStart.ip);pendingStart=nil
  end
  local function done(result)
+  if action=='early_clean' then pendingEarlyClean=nil end
   if nonce then recent[nonce]=result;reply(nonce,result,ip)else Printf('Club control: %s',result)end
  end
  local function clearEffects()
-  stopHaze()
+  releaseEarlyClean();stopHaze()
   command('Off Sequence 160');command("Plugin 902 'disable'")
   if o('Plugin 940')then command("Plugin 940 'stop'")end
   command("Plugin 920 'off'")
@@ -178,7 +198,7 @@ local function utility(action,nonce,ip)
  local ok=pcall(function()
   stopHaze()
   command('FaderMaster Master 2.1 At 0');clearEffects()
-  if action=='stop'then command('Off Sequence 11 Thru 18')end
+  if action=='stop'or action=='early_clean'then command('Off Sequence 11 Thru 18')end
  end)
  if not ok then done('control_error');return end
  -- A selector that was already yielding must not revive a stopped phaser.
@@ -191,6 +211,25 @@ local function utility(action,nonce,ip)
     local master=o('Master 2.1'):GetFader({token='FaderMaster'})
     done(success and master<.1 and'stopped'or'stop_check_failed')
    end,.2,1)
+  elseif action=='early_clean' then
+   local ok=success and pcall(function()
+    local s=assert(o('Sequence 697'));assert(s.Name=='EARLY CLEAN - SHEHDS' and s.SpeedMaster=='A9 Club BPM')
+    command('Off Sequence 11 Thru 18');command('Off Sequence 121')
+    for _,id in ipairs({1,2})do
+     if o('Group '..id)then command('FaderMaster Group '..id..' At 100')end
+    end
+    command('FaderMaster Sequence 697 At 100');command('Goto Cue 1 Sequence 697')
+   end)
+   Timer(function()
+    if generation~=mine or showname()~=SHOW then return end
+    if ok and active(697)and not active(160)and not active(699)then
+     command('FaderMaster Master 2.1 At 100')
+     Timer(function()
+      if generation~=mine or showname()~=SHOW then return end
+      done(active(697) and level(697,100) and o('Master 2.1'):GetFader({token='FaderMaster'})>99.9 and 'early_clean' or 'early_clean_check_failed')
+     end,.15,1)
+    else releaseEarlyClean();done('early_clean_check_failed')end
+   end,.3,1)
   else
    if success then success=pcall(function()
     for group=1,8 do command('FaderMaster Group '..group..' At 100')end
@@ -234,6 +273,7 @@ return function(_,arg)
  if showname()~=SHOW or station()~=STATION then return end
  -- Local console operators can start without acquiring a network lease.
  -- Existing Bridge ownership and music connections are left intact.
+ if arg=='manual_early_clean'then if earlyCleanReady() then utility('early_clean')end;return end
  if arg=='manual_start'then clubstart();return end
  if arg=='manual_stop'or arg=='manual_white'then utility(arg=='manual_stop'and'stop'or'white');return end
  local parts={};for s in(tostring(arg)..'|'):gmatch('(.-)|')do parts[#parts+1]=s end
@@ -247,7 +287,8 @@ return function(_,arg)
  if recent[nonce]then reply(nonce,recent[nonce],ip);return end
  if op=='hello'then
   local result='hello'
-  if payload=='fog' then result=burstSequence() and 'fog_ready' or 'fog_unavailable' end
+  if payload=='fog' then result=burstSequence() and 'fog_ready' or 'fog_unavailable'
+  elseif payload=='early_clean' then result=earlyCleanReady() and 'early_clean_ready' or 'early_clean_unavailable' end
   reply(nonce,result,ip);return
  end
  if op=='claim'then
@@ -258,6 +299,10 @@ return function(_,arg)
  if op=='heartbeat'then expires=Time()+12;reply(nonce,'heartbeat',ip)
  elseif op=='release'then owner,label,expires='','-',0;reply(nonce,'released',ip)
  elseif op=='start'then clubstart(nonce,ip,who)
+ elseif op=='early_clean' and payload=='-' then
+  if not earlyCleanReady()then reply(nonce,'early_clean_unavailable',ip);return end
+  if pendingEarlyClean and pendingEarlyClean.nonce==nonce then return end
+  utility('early_clean',nonce,ip)
  elseif op=='fog' and payload=='-' then
   local result=fogBurst(nonce);recent[nonce]=result;reply(nonce,result,ip)
  elseif op=='stop'or op=='white'then utility(op,nonce,ip)

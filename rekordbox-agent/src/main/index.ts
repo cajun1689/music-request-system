@@ -1412,6 +1412,12 @@ ipcMain.handle("lighting-start", async () => {
   if (!lighting) throw new Error("Lighting is unavailable");
   const state = await lighting.startClub(); setConfig({ lightingEnabled: true }); return state;
 });
+ipcMain.handle("lighting-early-clean", async () => {
+  if (!lighting) throw new Error("Lighting is unavailable");
+  const state = await lighting.startClub("early_clean");
+  setConfig({ lightingEnabled: true });
+  return state;
+});
 ipcMain.handle("lighting-stop", () => {
   if (!lighting) throw new Error("Lighting is unavailable");
   return lighting.control("stop");

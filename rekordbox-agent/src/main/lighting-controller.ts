@@ -50,6 +50,7 @@ export class LightingController {
   private owned = false;
   private connectorRunning = false;
   private utilityBusy = false;
+  private sceneRequest = 0;
   private openingTrack: string | null = null;
   private lastTempoAt = 0;
   private lastTrackAt = -Infinity;
@@ -160,21 +161,45 @@ export class LightingController {
     } finally { this.busy = false; }
   }
   async migrated(): Promise<void> { await this.tick(); }
-  async startClub(): Promise<LightingStatus> {
+  async startClub(scene: "start" | "early_clean" = "start"): Promise<LightingStatus> {
     if (this.utilityBusy) throw new Error("A lighting control is still finishing");
-    if (!this.current.enabled) await this.enable();
-    if (!this.owned || this.current.state !== "ready" || !this.network || !this.current.address) throw new Error("Connect lighting and acquire control before starting Club Night");
+    const mine = ++this.sceneRequest;
+    const wasEnabled = this.current.enabled;
+    if (!wasEnabled) await this.enable();
     const epoch = this.epoch;
-    const openingTrack = this.options.connectors.currentTrackKey?.() ?? null;
-    const reply = await this.request("start", this.current.address, this.network);
-    if (epoch !== this.epoch) throw new Error("Lighting was disabled");
-    if (reply.result !== "started") throw new Error(`MA could not start the club look: ${reply.result}`);
-    this.openingTrack = openingTrack;
-    this.emit({ timer: reply.timer, colors: reply.colors, opening: reply.opening }); return this.getStatus();
+    const assertCurrent = () => {
+      if (this.epoch !== epoch || this.sceneRequest !== mine) throw new Error("Lighting action was superseded");
+    };
+    try {
+      assertCurrent();
+      if (!this.owned || this.current.state !== "ready" || !this.network || !this.current.address) {
+        throw new Error("Connect lighting and acquire control before starting the scene");
+      }
+      const { address } = this.current;
+      const network = this.network;
+      if (scene === "early_clean") {
+        const probe = await this.request("hello", address, network, "early_clean");
+        assertCurrent();
+        if (probe.result !== "early_clean_ready") throw new Error("Install the Early Clean scene and DJ Bridge update on the booth MA first.");
+      }
+      const openingTrack = scene === "start" ? this.options.connectors.currentTrackKey?.() ?? null : null;
+      const reply = await this.request(scene, address, network);
+      assertCurrent();
+      if (reply.result !== (scene === "start" ? "started" : "early_clean")) {
+        throw new Error(`MA could not start the scene: ${reply.result}`);
+      }
+      this.openingTrack = openingTrack;
+      this.emit({ timer: reply.timer, colors: reply.colors, opening: reply.opening });
+      return this.getStatus();
+    } catch (error) {
+      if (scene === "early_clean" && !wasEnabled && this.epoch === epoch && this.sceneRequest === mine) await this.disable();
+      throw error;
+    }
   }
   async control(action: "stop" | "white" | "fog"): Promise<LightingStatus> {
     if (action !== "stop" && action !== "white" && action !== "fog") throw new Error("Unknown lighting control");
     if (this.utilityBusy) throw new Error("A lighting control is still finishing");
+    if (action === "stop" || action === "white") ++this.sceneRequest;
     this.utilityBusy = true;
     const temporary = !this.current.enabled;
     const epoch = temporary ? ++this.epoch : this.epoch;

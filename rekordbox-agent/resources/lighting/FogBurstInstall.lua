@@ -1,4 +1,4 @@
--- Wrapped as a self-contained importable MA plugin by build-fog-installer.js.
+-- Wrapped as a self-contained importable MA plugin by build-lighting-installers.js.
 return function(source, expectedBlocks)
  local function o(s)return ObjectList(s)[1]end
  local function c(s)local r=Cmd(s);assert(r=='OK',s..' returned '..tostring(r))end
