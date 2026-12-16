@@ -4,6 +4,22 @@ try {
   var ipcRenderer = electron.ipcRenderer;
 
   contextBridge.exposeInMainWorld("bridge", {
+    getEQCheck: function () { return ipcRenderer.invoke("eq-check-status"); },
+    setEQCheck: function (enabled) { return ipcRenderer.invoke("eq-check-set", enabled); },
+    onEQCheck: function (callback) {
+      var handler = function (_event, value) { callback(value); };
+      ipcRenderer.on("eq-check-status", handler);
+      return function () { ipcRenderer.removeListener("eq-check-status", handler); };
+    },
+    saveVisualsAddress: function (address) { return ipcRenderer.invoke("visuals-save", address); },
+    getVisualsStatus: function () { return ipcRenderer.invoke("visuals-status"); },
+    startVisuals: function (address) { return ipcRenderer.invoke("visuals-start", address); },
+    stopVisuals: function () { return ipcRenderer.invoke("visuals-stop"); },
+    onVisualsStatus: function (callback) {
+      var handler = function (_event, value) { callback(value); };
+      ipcRenderer.on("visuals-status", handler);
+      return function () { ipcRenderer.removeListener("visuals-status", handler); };
+    },
     getLightingStatus: function () { return ipcRenderer.invoke("lighting-status"); },
     setLightingEnabled: function (enabled) { return ipcRenderer.invoke("lighting-enable", enabled); },
     findLighting: function (address) { return ipcRenderer.invoke("lighting-find", address || ""); },

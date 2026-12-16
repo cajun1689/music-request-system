@@ -15,3 +15,6 @@ node_modules
 /resources/lighting/Install DJ Bridge Fog Burst.xml
 
 /resources/lighting/Install DJ Bridge Early Clean.xml
+
+# Local Windows receiver compiled at the booth
+/visuals/windows/GaslightVisuals.exe

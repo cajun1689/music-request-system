@@ -1,3 +1,7 @@
-DJ Bridge 1.14.5 adds **Early Clean** to Club Lighting, next to White Only. It starts the same scene as the Gaslight XT touchscreen and enables music sync for the DJ tempo. Six SHEHDS movers hold white, six hold pale gold, and each sweep takes 32 beats. The other club fixtures stay dark.
+DJ Bridge 1.14.7 adds Club visuals and a two-channel DJM-A9 USB check.
 
-The app confirms that the booth supports Early Clean before starting it. **Start Club Night**, **White Only**, or **Stop Show** exits the scene.
+- With Music connectors off, click Check EQ. Move LOW, MID and HIGH on channels 2 and 3 and return them to noon. The check closes after two minutes and sends no data to the booth.
+- Save the Windows visuals PC’s wired IPv4 address once on each Mac. Only the DJ controlling the booth MA can start sending. The sender starts off every time you launch Bridge.
+- The Windows receiver needs to allow each DJ Mac. Check its monitor for incoming data before enabling any effects. Video setup on the PC and the optional XT status plugin are separate.
+
+This version also includes djay Pro for Mac support from 1.14.6. Existing Serato, Rekordbox and native CDJ workflows remain available.

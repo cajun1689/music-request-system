@@ -518,6 +518,19 @@
       font-weight: 700;
       color: var(--text);
     }
+    .visuals-controls {display:flex;gap:6px;align-items:stretch}
+    .visuals-controls input {flex:1;min-width:0}
+    .visuals-controls .btn, #eq-toggle {white-space:nowrap;margin:0;padding:7px 9px}
+    .visuals-note {font-size:11px;color:var(--text-dim);margin-top:6px}
+    #visuals-source {overflow-wrap:anywhere;user-select:text}
+    .eq-section {border-top:1px solid var(--input-border);padding-top:10px;margin-top:12px}
+    .eq-section .card-header {margin:0}
+    #eq-panel table {table-layout:fixed;width:100%;border-spacing:3px;margin:8px 0 4px}
+    #eq-panel th {text-align:center;color:var(--text-dim);font-size:11px;font-weight:500}
+    #eq-panel th:first-child {text-align:left}
+    #eq-panel td {background:var(--input-bg);border-radius:5px;text-align:center;padding:4px 0;font-weight:600;font-variant-numeric:tabular-nums}
+    #eq-panel td.centered {color:var(--green);background:rgba(34,197,94,0.1)}
+    #eq-panel td.unknown {color:var(--text-muted)}
   </style>
 </head>
 <body>
@@ -527,7 +540,7 @@
 
     <section class="card" id="lighting-card" aria-label="Club lighting">
       <div class="card-header"><span class="card-title">Club Lighting</span><span id="lighting-state" class="status-badge idle">Off</span></div>
-      <div class="toggle-row"><div><div class="label-text">Music connectors</div><div class="sub-text">Serato / DVS and native CDJs</div></div>
+      <div class="toggle-row"><div><div class="label-text">Music connectors</div><div class="sub-text">djay Pro, Serato / DVS and native CDJs</div></div>
         <label style="margin:0"><input id="lighting-enabled" type="checkbox" aria-label="Enable lighting connectors" style="width:20px;height:20px;accent-color:var(--accent)"></label></div>
       <div id="lighting-detail" style="font-size:11px;color:var(--text-dim);margin:6px 0;white-space:pre-line">Off. No lighting connectors running.</div>
       <div class="btn-row"><button class="btn" id="lighting-start">Start Club Night</button><button class="btn secondary" id="lighting-find">Find MA</button><button class="btn secondary" id="lighting-remote" disabled>Open MA Remote</button></div>
@@ -544,6 +557,40 @@
       </details>
       <p style="font-size:10px;color:var(--text-muted);margin-top:10px">Closing this window keeps Bridge in the menu bar. Lighting Off or Quit stops its connectors. The MA keeps running its show.</p>
       <div id="lighting-error" class="error-banner" style="display:none" role="alert"></div>
+    </section>
+
+    <section class="card" id="visuals-card" aria-label="Club visuals">
+      <div class="card-header">
+        <span class="card-title">Club visuals</span>
+        <span id="visuals-state" class="status-badge idle">Off</span>
+      </div>
+      <label for="visuals-address">Windows PC · Wired IPv4</label>
+      <div class="visuals-controls">
+        <input id="visuals-address" type="text" style="min-width:0" placeholder="Enter booth IP" maxlength="15" autocomplete="off" spellcheck="false">
+        <button class="btn secondary" id="visuals-save" type="button" disabled>Save</button>
+        <button class="btn" id="visuals-toggle" type="button" disabled>Send visuals data</button>
+      </div>
+      <p id="visuals-source" class="visuals-note" hidden></p>
+      <p id="visuals-detail" role="status" style="font-size:11px;color:var(--text-dim);margin-top:8px"></p>
+      <div id="visuals-eq" style="display:none;margin-top:7px;font-size:12px;font-variant-numeric:tabular-nums" title="On-air A9 MIDI values from 0 to 127. Both decks are blended when audible. A dash means unknown."></div>
+      <div id="visuals-error" class="error-banner" style="display:none" role="alert"></div>
+      <div class="eq-section">
+        <div class="card-header">
+          <span class="card-title">DJM-A9 · USB</span>
+          <button id="eq-toggle" class="btn secondary" type="button" disabled>Check EQ</button>
+        </div>
+        <p id="eq-detail" class="visuals-note" role="status">Test both channels with the faders down.</p>
+        <div id="eq-panel" hidden>
+          <table aria-label="Raw DJM-A9 USB controls">
+            <thead><tr><th scope="col">Channel</th><th scope="col">Low</th><th scope="col">Mid</th><th scope="col">High</th></tr></thead>
+            <tbody>
+              <tr><th scope="row">CH 2</th><td id="eq-0">—</td><td id="eq-1">—</td><td id="eq-2">—</td></tr>
+              <tr><th scope="row">CH 3</th><td id="eq-3">—</td><td id="eq-4">—</td><td id="eq-5">—</td></tr>
+            </tbody>
+          </table>
+          <p class="visuals-note" id="eq-count"></p>
+        </div>
+      </div>
     </section>
 
     <!-- Status Card -->
@@ -726,6 +773,7 @@
         <option value="auto">Auto-detect</option>
         <option value="rekordbox">Rekordbox</option>
         <option value="serato">Serato DJ</option>
+        <option value="djay">djay Pro (Mac)</option>
         <option value="showkontrol">ShowKontrol / CDJ-3000X</option>
       </select>
 
@@ -933,7 +981,7 @@
 
     function updateSqlcipherVisibility() {
       const sw = el("cfg-software-type").value;
-      el("sqlcipher-row").style.display = (sw === "serato" || sw === "showkontrol") ? "none" : "";
+      el("sqlcipher-row").style.display = (sw === "serato" || sw === "showkontrol" || sw === "djay") ? "none" : "";
       el("showkontrol-config").style.display = sw === "showkontrol" ? "" : "none";
       if (sw === "showkontrol" && !el("cfg-showkontrol-source-id").value.trim()) {
         var boothSource = el("cfg-source-id").value.trim() || "booth";
@@ -971,7 +1019,7 @@
           : s.softwareType === "showkontrol"
             ? "ShowKontrol / CDJ"
             : s.softwareType);
-      el("software-label").textContent = swLabel;
+      el("software-label").textContent = (s.activeSoftware || s.softwareType) === "djay" ? "djay Pro" : swLabel;
 
       if (s.activeSoftware === "showkontrol" || s.softwareType === "showkontrol") {
         el("db-label").textContent = s.showKontrol && s.showKontrol.masterAddress
@@ -1402,6 +1450,9 @@
           const dbPath = await bridge.resolveDbPath();
           el("db-label").textContent = dbPath || "Rekordbox DB not found";
           showToast("Found Rekordbox" + (dbPath ? ": " + dbPath.split("/").pop() : ""), "success");
+        } else if (sw === "djay") {
+          el("db-label").textContent = "djay / NowPlaying.txt";
+          showToast("Found djay Pro", "success");
         } else if (sw === "serato") {
           const sessDir = await bridge.resolveSeratoPath();
           el("db-label").textContent = sessDir || "Serato sessions not found";
@@ -1418,7 +1469,7 @@
           showToast(
             configuredShowKontrol
               ? "ShowKontrol not detected — check TCNet and the selected network interface"
-              : "No DJ software detected — is Rekordbox or Serato open?",
+              : "No DJ software detected — is djay, Rekordbox or Serato open?",
             "error",
             8000,
           );
@@ -2388,5 +2439,7 @@
   })();
   </script>
   <script src="lighting.js"></script>
+  <script src="visuals.js"></script>
+  <script src="eq-check.js"></script>
 </body>
 </html>

@@ -25,6 +25,11 @@ export interface LightingStatus {
   opening: boolean;
   bpm: number | null; tempoSource: string | null; a9Fresh: boolean; lastTrack: string | null; error: string | null;
 }
+/** Only the music lease holder can drive visuals. No track identifiers leave the app. */
+export interface VisualLease {
+  network: LightingNetwork; consoleAddress: string; generation: number;
+  track: number; bpm: number | null;
+}
 export interface MusicConnectors { start(network: LightingNetwork): Promise<void>; stop(): Promise<void>; currentTrackKey?(): string | null }
 export interface LightingControllerOptions {
   connectors: MusicConnectors;
@@ -48,6 +53,10 @@ export class LightingController {
   private epoch = 0;
   private busy = false;
   private owned = false;
+  private visualLeaseUntil = 0;
+  private visualGeneration = 0;
+  private visualTrack = 0;
+  private visualBpm: number | null = null;
   private connectorRunning = false;
   private utilityBusy = false;
   private sceneRequest = 0;
@@ -56,6 +65,12 @@ export class LightingController {
   private lastTrackAt = -Infinity;
   constructor(private options: LightingControllerOptions) {}
   getStatus(): LightingStatus { return { ...this.current }; }
+  getVisualLease(): VisualLease | null {
+    if (!this.current.enabled || !this.owned || !this.connectorRunning || this.current.state !== "ready"
+        || !this.network || !this.current.address || Date.now() >= this.visualLeaseUntil) return null;
+    return { network: this.network, consoleAddress: this.current.address, generation: this.visualGeneration,
+      track: this.visualTrack, bpm: this.visualBpm };
+  }
   private emit(patch: Partial<LightingStatus> = {}): void { Object.assign(this.current, patch); this.options.onStatus(this.getStatus()); }
   private networks(): LightingNetwork[] { return (this.options.networkInterfaces ?? lightingNetworks)(); }
   private async open(): Promise<void> {
@@ -137,12 +152,21 @@ export class LightingController {
     try {
       if (!this.network || !this.current.address || manualAddress) await this.discover(manualAddress, epoch);
       if (epoch !== this.epoch || !this.network || !this.current.address) return;
+      // Use the start of the request, not the time the reply arrives. Never
+      // extend the visual sender past a lease after a laptop sleeps.
+      const sentAt = Date.now();
       const reply = await this.request(this.owned ? "heartbeat" : "claim", this.current.address, this.network);
       if (epoch !== this.epoch) return;
       this.emit({ timer: reply.timer, colors: reply.colors, opening: reply.opening, owner: reply.ownerLabel, error: null });
       if (reply.owner !== this.ownerId || !["claimed", "heartbeat"].includes(reply.result)) {
         this.owned = false; await this.stopConnectors(); this.emit({ state: "standby", error: reply.result === "busy" ? null : `MA: ${reply.result}` }); return;
       }
+      if (!this.owned || Date.now() >= this.visualLeaseUntil) {
+        this.visualGeneration++;
+        this.visualTrack = 0;
+        this.visualBpm = null;
+      }
+      this.visualLeaseUntil = sentAt + reply.leaseSeconds * 1000;
       this.owned = true;
       if (this.options.legacyNeedsMigration?.()) { this.emit({ state: "migration" }); return; }
       if (!this.connectorRunning) {
@@ -246,7 +270,10 @@ export class LightingController {
     this.emit({ opening: reply.opening, timer: reply.timer, colors: reply.colors }); return this.getStatus();
   }
   musicStatus(patch: Pick<Partial<LightingStatus>, "bpm" | "tempoSource" | "a9Fresh" | "lastTrack" | "error">): void {
-    if (this.current.enabled && this.owned) this.emit(patch);
+    if (this.current.enabled && this.owned) {
+      if (patch.bpm !== undefined) this.visualBpm = patch.bpm;
+      this.emit(patch);
+    }
   }
   tempo(bpm: number): void {
     const now = performance.now();
@@ -254,7 +281,7 @@ export class LightingController {
     this.lastTempoAt = now;
     void this.request("tempo", this.current.address, this.network, bpm.toFixed(3)).catch(() => {});
   }
-  track(source: "cdj" | "serato", description: string, key = description): void {
+  track(source: "cdj" | "serato" | "djay", description: string, key = description): void {
     const now = performance.now();
     if (!this.owned || !this.current.enabled || !this.network || !this.current.address || now - this.lastTrackAt < 5000) return;
     if (this.current.opening) {
@@ -263,8 +290,18 @@ export class LightingController {
     }
     this.lastTrackAt = now;
     const epoch = this.epoch;
-    void this.request("track", this.current.address, this.network, source).then((reply) => {
-      if (epoch === this.epoch && this.current.enabled && this.owned && reply.result === "track") this.emit({ lastTrack: description, colors: reply.colors, opening: reply.opening, timer: reply.timer });
+    const generation = this.visualGeneration;
+    // Installed MA shows use track_serato for computer playback and track_cdj for native decks.
+    const boothSource = source === "djay" ? "serato" : source;
+    void this.request("track", this.current.address, this.network, boothSource).then((reply) => {
+      if (epoch === this.epoch && this.current.enabled && this.owned && reply.result === "track") {
+        // Count the on-air/played event once. Loading a track, discovery and
+        // the first track of the timed intro must never advance a playlist.
+        if (!reply.opening && reply.owner === this.ownerId && generation === this.getVisualLease()?.generation) {
+          this.visualTrack++;
+        }
+        this.emit({ lastTrack: description, colors: reply.colors, opening: reply.opening, timer: reply.timer });
+      }
     }).catch(() => {});
   }
   private async stopConnectors(): Promise<void> {

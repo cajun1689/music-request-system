@@ -1,10 +1,13 @@
+import { rehearsal } from "./rehearsal";
+import { visualDestination } from "./visuals-profile";
 import Store from "electron-store";
 import { safeStorage } from "electron";
 import { getPairedSourceId } from "./bridge-auth";
 
-export type DJSoftwareType = "rekordbox" | "serato" | "showkontrol" | "auto";
+export type DJSoftwareType = "rekordbox" | "serato" | "djay" | "showkontrol" | "auto";
 
 export interface ConfigSchema {
+  visualsAddress?: string;
   lightingEnabled: boolean;
   lightingLegacyMigrated: boolean;
   apiBaseUrl: string;
@@ -38,7 +41,7 @@ const store = new Store<ConfigSchema>({
     pushToken: "",
     pollingIntervalMs: 10_000,
     sqlcipherKey: "",
-    mode: "auto",
+    mode: rehearsal ? "manual" : "auto",
     softwareType: "auto",
     sourceId: "",
     musicLibraryPath: "",
@@ -155,6 +158,21 @@ export function setConfig(partial: Partial<ConfigSchema>): void {
       store.set(key as keyof ConfigSchema, value);
     }
   }
+}
+
+// Read the booth preference without loading credentials. Only a separate
+// rehearsal build may carry a venue-specific default for the crew.
+export function getVisualsAddress(): string {
+  const configured = store.get("visualsAddress");
+  const fallback = rehearsal ? require("../../package.json").rehearsalVisualsAddress : "";
+  try { return visualDestination(configured ?? fallback ?? ""); }
+  catch { return ""; }
+}
+
+export function saveVisualsAddress(value: unknown): string {
+  const address = visualDestination(value);
+  store.set("visualsAddress", address);
+  return address;
 }
 
 export function getApiBaseUrl(): string {

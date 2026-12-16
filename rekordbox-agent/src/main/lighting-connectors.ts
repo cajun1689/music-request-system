@@ -6,13 +6,18 @@ import { createInterface } from "readline";
 import { LightingDJState, buildDJAnnouncement } from "./lighting-djlink";
 import { LightingNetwork, MusicConnectors } from "./lighting-controller";
 import { privateIPv4 } from "./lighting-protocol";
+import { DjayReader, DjayOnAir, djayRunning } from "./djay-reader";
 import { LightingSeratoReader } from "./lighting-serato";
+import { A9Controls, A9Input } from "./a9-controls";
+export type { A9Controls } from "./a9-controls";
 
 interface Options {
+  onA9?: (state: A9Controls) => void;
   helperPath: string;
   onTempo: (bpm: number) => void;
-  onTrack: (source: "cdj" | "serato", description: string, key: string) => void;
+  onTrack: (source: "cdj" | "serato" | "djay", description: string, key: string) => void;
   onStatus: (s: { bpm?: number | null; tempoSource?: string | null; a9Fresh?: boolean; error?: string | null }) => void;
+  djaySelected?: () => boolean;
   legacySerato?: () => Promise<{ title: string; artist: string } | null> | { title: string; artist: string } | null;
 }
 export class LightingConnectors implements MusicConnectors {
@@ -23,9 +28,11 @@ export class LightingConnectors implements MusicConnectors {
   private epoch = 0;
   private running = false;
   private currentNative: () => string | null = () => null;
+  private djayKey: string | null = null;
   private seratoRunning = false;
   private serato: LightingSeratoReader | null = null;
-  constructor(private options: Options) {}
+  private readonly controls: A9Input;
+  constructor(private options: Options) { this.controls = new A9Input(options.onA9); }
   private async bind(port: number): Promise<dgram.Socket> {
     const socket = dgram.createSocket("udp4");
     await new Promise<void>((resolve, reject) => {
@@ -38,6 +45,10 @@ export class LightingConnectors implements MusicConnectors {
     await this.stop(); const epoch = ++this.epoch; this.running = true;
     const current = () => this.running && epoch === this.epoch;
     const state = new LightingDJState();
+    const djay = new DjayReader();
+    let djayAir = new DjayOnAir();
+    let djayActive = false;
+    djay.read();
     this.currentNative = () => {
       const now = performance.now();
       const deck = state.snapshot(now).decks.filter(d => now - d.updatedAt < 3000 && d.playing && d.onAir && d.identity).sort((a,b) => Number(b.master)-Number(a.master))[0];
@@ -46,7 +57,11 @@ export class LightingConnectors implements MusicConnectors {
     const occupied = new Map<number, number>(); let observer: number | null = null;
     let usbTempo: { bpm: number; at: number } | null = null;
     let capture = false, helperError: string | null = null;
-    const beatPacket = (payload: Buffer) => { const now = performance.now(); state.updateChannels(payload, now); state.updateBeat(payload, now); };
+    const beatPacket = (payload: Buffer) => {
+      const now = performance.now();
+      if (state.updateChannels(payload, now) && this.options.onA9) this.controls.refresh(state.snapshot(now));
+      state.updateBeat(payload, now);
+    };
     try {
       try { accessSync(this.options.helperPath, constants.X_OK); }
       catch { throw new Error("Bundled A9 receiver is missing. Reinstall DJ Bridge."); }
@@ -79,6 +94,11 @@ export class LightingConnectors implements MusicConnectors {
           if (!current() || line.length > 4096) return;
           try {
             const event = JSON.parse(line);
+            if (event.type === "usb" && (event.connected === false || event.changed === true)) {
+              this.controls.reset();
+              usbTempo = null;
+            }
+            if (event.type === "a9" && this.options.onA9) this.controls.receive(event.messages, state.snapshot(performance.now()));
             if (event.type === "serato") this.seratoRunning = event.running === true;
             if (event.type === "tempo" && Number.isFinite(event.bpm) && event.bpm >= 30 && event.bpm <= 300) usbTempo = { bpm: event.bpm, at: performance.now() };
             if (event.type === "packet" && typeof event.payload === "string" && privateIPv4(event.source)) beatPacket(Buffer.from(event.payload, "base64"));
@@ -90,7 +110,7 @@ export class LightingConnectors implements MusicConnectors {
         child.on("close", () => {
           lines.close(); if (this.child === child) this.child = null;
           if (!current()) return;
-          usbTempo = null; this.options.onStatus({ error: "A9 receiver disconnected; reconnecting" });
+          this.controls.reset(); usbTempo = null; this.options.onStatus({ error: "A9 receiver disconnected; reconnecting" });
           const retry = setTimeout(() => { this.retries.delete(retry); launch(); }, 3000); retry.unref(); this.retries.add(retry);
         });
       };
@@ -105,6 +125,9 @@ export class LightingConnectors implements MusicConnectors {
       const music = setInterval(() => {
         if (!current()) return;
         const now = performance.now(), snapshot = state.snapshot(now);
+        // Visual output can be armed after the knobs have been moved.
+        // Republish the current state locally. Sender deduplicates frames.
+        this.controls.refresh(snapshot, true);
         const usb = usbTempo !== null && now - usbTempo.at < 3000;
         const bpm = usb ? usbTempo!.bpm : state.tempo(now);
         const source = bpm === null ? null : usb ? "A9 USB" : "Native CDJ";
@@ -112,14 +135,33 @@ export class LightingConnectors implements MusicConnectors {
           error: bpm !== null && bpm > 225 ? "Tempo exceeds MA's 225 BPM limit" : helperError });
         if (bpm !== null) this.options.onTempo(bpm);
       }, 500);
-      const history = setInterval(() => { if (current()) void this.serato?.poll().catch(() => {}); }, 1000);
+      const history = setInterval(() => {
+        if (!current()) return;
+        void this.serato?.poll().catch(() => {});
+        const active = Boolean(this.options.djaySelected?.()) && djayRunning();
+        if (!active) {
+          if (djayActive) { djay.reset(); djay.read(); djayAir = new DjayOnAir(); this.djayKey = null; }
+          djayActive = false;
+          return;
+        }
+        djayActive = true;
+        const track = djay.read();
+        const now = performance.now();
+        const mix = state.snapshot(now);
+        const nativeChannels = mix.decks.filter(d => d.playing && d.identity && now - d.updatedAt < 3000)
+          .map(d => d.mixerChannel);
+        const deck = djayAir.update(track, Date.now(), mix.channels.filter(ch => !nativeChannels.includes(ch)), mix.a9Fresh);
+        this.djayKey = djayAir.currentKey;
+        if (track && deck && this.djayKey) this.options.onTrack("djay", "djay deck " + deck + " · " + track.artist + " – " + track.title, this.djayKey);
+      }, 1000);
       this.timers.push(presence, music, history); this.timers.forEach((t) => t.unref());
       await this.serato.poll();
     } catch (error) { await this.stop(); throw error; }
   }
-  currentTrackKey(): string | null { return this.currentNative() ?? (this.seratoRunning ? this.serato?.currentTrackKey() ?? null : null); }
+  currentTrackKey(): string | null { return this.currentNative() ?? this.djayKey ?? (this.seratoRunning ? this.serato?.currentTrackKey() ?? null : null); }
   async stop(): Promise<void> {
-    this.running = false; ++this.epoch; this.currentNative = () => null; this.seratoRunning = false;
+    this.running = false; ++this.epoch; this.currentNative = () => null; this.seratoRunning = false; this.djayKey = null;
+    this.controls.reset();
     this.timers.forEach(clearInterval); this.timers = [];
     this.retries.forEach(clearTimeout); this.retries.clear();
     this.serato?.close(); this.serato = null;

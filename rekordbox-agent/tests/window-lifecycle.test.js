@@ -8,7 +8,7 @@ function fixture(initial=null){
   setPosition(){assert.equal(this.dead,false);}isVisible(){assert.equal(this.dead,false);return this.visible;}
   show(){assert.equal(this.dead,false);this.visible=true;}focus(){assert.equal(this.dead,false);}hide(){assert.equal(this.dead,false);this.visible=false;}loadFile(){}
  }
- const c={mainWindow:initial,isQuitting:false,BrowserWindow:Window,setLogWindow(){},log:{info(){}},path:require('node:path'),__dirname:'/test',require:()=>({screen:{getPrimaryDisplay:()=>({workAreaSize:{width:1000,height:800},workArea:{x:0,y:0}})}})};
+ const c={eqCheck:{stop(){}},mainWindow:initial,isQuitting:false,BrowserWindow:Window,setLogWindow(){},log:{info(){}},path:require('node:path'),__dirname:'/test',require:()=>({screen:{getPrimaryDisplay:()=>({workAreaSize:{width:1000,height:800},workArea:{x:0,y:0}})}})};
  const source=fs.readFileSync('src/main/index.ts','utf8');const code=source.slice(source.indexOf('function positionWindowTopRight()'),source.indexOf('function initializeLighting()'));
  vm.createContext(c);vm.runInContext(ts.transpileModule(code,{compilerOptions:{target:ts.ScriptTarget.ES2022}}).outputText,c);
  return{c,windows,count:()=>made};

@@ -8,10 +8,13 @@ import {
   Notification,
 } from "electron";
 import * as path from "path";
+import { rehearsal } from "./rehearsal";
 import log, { setLogWindow } from "./logger";
 import {
   getConfig,
   getEffectivePushSourceId,
+  getVisualsAddress,
+  saveVisualsAddress,
   setConfig,
   type ConfigSchema,
   type DJSoftwareType,
@@ -66,7 +69,10 @@ import {
   onUpdateStatus,
 } from "./updater";
 
+import { DjayReader, djayNowPlaying, djayRunning, djayIsOnlyRunningSource } from "./djay-reader";
 import { LightingController } from "./lighting-controller";
+import { EQCheck } from "./eq-check";
+import { VisualsSender } from "./visuals-sender";
 import { LightingConnectors } from "./lighting-connectors";
 import { legacyLightingFiles, migrateLegacyLighting } from "./lighting-legacy";
 
@@ -76,9 +82,18 @@ process.on("unhandledRejection", (reason) => {
   log.error("Unhandled rejection:", String(reason));
 });
 
+const djayReader = new DjayReader();
+djayReader.read();
 let tray: Tray | null = null;
 let mainWindow: BrowserWindow | null = null;
 let lighting: LightingController | null = null;
+let eqCheck: EQCheck | null = null;
+const visuals = new VisualsSender({
+  lease: () => lighting?.getVisualLease() ?? null,
+  onStatus: (value) => {
+    if (!isQuitting && mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send("visuals-status", value);
+  },
+});
 let lightingCleanupComplete = false;
 let pollTimer: ReturnType<typeof setInterval> | null = null;
 let pollQueue: Promise<void> = Promise.resolve();
@@ -387,9 +402,14 @@ async function ensureShowKontrolReader(config: ConfigSchema): Promise<ShowKontro
   return reader;
 }
 
-function detectSoftware(customPath?: string): "rekordbox" | "serato" | null {
+function detectSoftware(customPath?: string): "rekordbox" | "serato" | "djay" | null {
+  if (djayRunning()) {
+    const track = djayReader.read();
+    if (djayIsOnlyRunningSource() || (track && Date.now() - Date.parse(track.playedAt) < 15 * 60000)) return "djay";
+  } else { djayReader.reset(); djayReader.read(); }
   if (resolveDbPath()) return "rekordbox";
   if (resolveSeratoSessionDir(customPath)) return "serato";
+  if (djayRunning()) return "djay";
   return null;
 }
 
@@ -397,6 +417,11 @@ async function readTrackForSoftware(
   sw: Exclude<DJSoftwareType, "auto">,
   config: ReturnType<typeof getConfig>,
 ): Promise<TrackInfo | null> {
+  if (sw === "djay") {
+    status.dbPath = djayNowPlaying;
+    if (!djayRunning()) { djayReader.reset(); djayReader.read(); return null; }
+    return djayReader.read();
+  }
   if (sw === "showkontrol") {
     const reader = await ensureShowKontrolReader(config);
     status.dbPath = null;
@@ -452,7 +477,7 @@ async function pollOnceInternal(): Promise<void> {
   if (config.softwareType === "auto") {
     sw = detectSoftware(config.musicLibraryPath || undefined);
     if (!sw) {
-      status.error = "No DJ software detected (Rekordbox or Serato).";
+      status.error = "No active djay playback, Rekordbox database, or Serato history detected.";
       status.activeSoftware = null;
       status.connected = false;
       sendStatus();
@@ -461,6 +486,7 @@ async function pollOnceInternal(): Promise<void> {
   } else {
     sw = config.softwareType;
   }
+  if (status.activeSoftware && status.activeSoftware !== sw) resetTrackDetectionState();
   status.activeSoftware = sw;
   if (sw !== "showkontrol" && showKontrolReader) {
     await stopShowKontrolReader();
@@ -498,7 +524,10 @@ async function pollOnceInternal(): Promise<void> {
     }
 
     if (!track) {
-      if (sw === "showkontrol") {
+      if (sw === "djay") {
+        status.connected = djayRunning();
+        status.error = status.connected ? null : "Open djay Pro and play a track.";
+      } else if (sw === "showkontrol") {
         const showKontrolStatus = showKontrolReader?.getStatus() ?? null;
         status.showKontrol = showKontrolStatus;
         status.connected = showKontrolStatus?.connected ?? false;
@@ -802,7 +831,9 @@ function createWindow(): void {
   });
 
   const createdWindow = mainWindow;
+  createdWindow.on("hide", () => { if (mainWindow === createdWindow) eqCheck?.stop(); });
   createdWindow.on("closed", () => {
+    if (mainWindow === createdWindow) eqCheck?.stop();
     if (mainWindow === createdWindow) { mainWindow = null; setLogWindow(null); }
   });
   setLogWindow(mainWindow);
@@ -860,18 +891,32 @@ function toggleWindow(): void {
 
 function initializeLighting(): void {
   const directory = app.isPackaged ? path.join(process.resourcesPath, "lighting") : path.join(__dirname, "..", "..", "resources", "lighting");
+  const helperPath = path.join(directory, "DJLightingReceiver");
+  eqCheck = new EQCheck({
+    helperPath,
+    busy: () => isQuitting || !!lighting?.getStatus().enabled,
+    onStatus: (value) => {
+      if (!isQuitting && mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send("eq-check-status", value);
+    },
+  });
   const connectors = new LightingConnectors({
-    helperPath: path.join(directory, "DJLightingReceiver"),
+    helperPath,
     onTempo: (bpm) => lighting?.tempo(bpm),
+    onA9: (state) => visuals.onA9(state),
     onTrack: (source, description, key) => lighting?.track(source, description, key),
     onStatus: (value) => lighting?.musicStatus(value),
+    djaySelected: () => ["auto", "djay"].includes(getConfig().softwareType),
     legacySerato: () => readLastPlayedSeratoTrack(getConfig().musicLibraryPath || undefined),
   });
   lighting = new LightingController({ connectors,
     legacyNeedsMigration: () => !getConfig().lightingLegacyMigrated && legacyLightingFiles().length > 0,
-    onStatus: (value) => mainWindow?.webContents.send("lighting-status", value),
+    onStatus: (value) => {
+      if (!value.enabled) visuals.stop();
+      if (value.enabled && eqCheck?.getStatus().running) eqCheck.stop();
+      mainWindow?.webContents.send("lighting-status", { ...value, visualsSource: lighting?.getVisualLease()?.network.address });
+    },
   });
-  if (getConfig().lightingEnabled) void lighting.enable().catch((error) => log.warn("Lighting startup:", String(error)));
+  if (!rehearsal && getConfig().lightingEnabled) void lighting.enable().catch((error) => log.warn("Lighting startup:", String(error)));
 }
 
 app.on("ready", () => {
@@ -913,7 +958,7 @@ app.on("ready", () => {
   const config = getConfig();
   status.mode = config.mode;
   status.softwareType = config.softwareType;
-  if (config.mode === "auto") {
+  if (!rehearsal && config.mode === "auto") {
     startPolling();
   }
   if (isBridgeConfigured(config)) {
@@ -922,7 +967,7 @@ app.on("ready", () => {
 
   log.info("App ready. Mode:", config.mode, "Software:", config.softwareType);
 
-  initAutoUpdater();
+  if (!rehearsal) initAutoUpdater();
   onUpdateStatus((us) => {
     mainWindow?.webContents.send("update-status", us);
   });
@@ -930,6 +975,8 @@ app.on("ready", () => {
 
 app.on("before-quit", (event) => {
   isQuitting = true;
+  eqCheck?.stop();
+  visuals.stop();
   if (lightingCleanupComplete) return;
   event.preventDefault();
   if (pollTimer) clearInterval(pollTimer);
@@ -1137,6 +1184,7 @@ ipcMain.handle("resolve-serato-path", () => {
 
 ipcMain.handle("detect-software", () => {
   const config = getConfig();
+  if (config.softwareType === "djay") return djayRunning() ? "djay" : null;
   if (config.softwareType === "showkontrol") {
     return showKontrolReader?.getStatus().connected ? "showkontrol" : null;
   }
@@ -1246,7 +1294,7 @@ ipcMain.handle("sync-library", async () => {
   const customPath = config.musicLibraryPath || undefined;
   // ShowKontrol supplies live deck metadata, not the complete USB/library.
   // Keep scanning local Rekordbox and Serato libraries for request suggestions.
-  const scanBoth = config.softwareType === "auto" || config.softwareType === "showkontrol";
+  const scanBoth = ["auto", "showkontrol", "djay"].includes(config.softwareType);
   const sw = scanBoth ? detectSoftware(customPath) : config.softwareType;
 
   log.info("Library sync starting, software:", sw, "scanBoth:", scanBoth);
@@ -1397,10 +1445,34 @@ ipcMain.handle("quit-and-install", () => {
   quitAndInstall();
 });
 
+// The saved destination never enables output. A USB check runs independently
+// of the venue network and automatically yields to Music connectors.
+ipcMain.handle("visuals-status", () => ({ ...visuals.getStatus(), savedAddress: getVisualsAddress() }));
+ipcMain.handle("visuals-save", (event, value: unknown) => {
+  if (isQuitting || event.sender !== mainWindow?.webContents || ["waiting", "sending"].includes(visuals.getStatus().state)) {
+    throw new Error("Stop sending before changing the saved address.");
+  }
+  return saveVisualsAddress(value);
+});
+ipcMain.handle("eq-check-status", () => eqCheck?.getStatus());
+ipcMain.handle("eq-check-set", (event, enabled: unknown) => {
+  if (isQuitting || !eqCheck || event.sender !== mainWindow?.webContents || typeof enabled !== "boolean" ||
+      (enabled && !mainWindow?.isVisible())) throw new Error("Open DJ Bridge to check the mixer.");
+  return enabled ? eqCheck.start() : eqCheck.stop();
+});
+ipcMain.handle("visuals-start", (event, address: unknown) => {
+  if (isQuitting || event.sender !== mainWindow?.webContents || typeof address !== "string") {
+    throw new Error("Invalid visuals request");
+  }
+  return visuals.start(address.trim());
+});
+ipcMain.handle("visuals-stop", () => visuals.stop());
+
 // Lighting is local and independent of request-event pairing.
-ipcMain.handle("lighting-status", () => lighting?.getStatus() ?? null);
+ipcMain.handle("lighting-status", () => lighting ? { ...lighting.getStatus(), visualsSource: lighting.getVisualLease()?.network.address } : null);
 ipcMain.handle("lighting-enable", async (_event, enabled: unknown) => {
   if (typeof enabled !== "boolean" || !lighting) throw new Error("Invalid lighting setting");
+  if (enabled) eqCheck?.stop();
   const state = enabled ? await lighting.enable() : await lighting.disable();
   setConfig({ lightingEnabled: enabled }); return state;
 });
@@ -1410,10 +1482,12 @@ ipcMain.handle("lighting-find", async (_event, address: unknown) => {
 });
 ipcMain.handle("lighting-start", async () => {
   if (!lighting) throw new Error("Lighting is unavailable");
+  eqCheck?.stop();
   const state = await lighting.startClub(); setConfig({ lightingEnabled: true }); return state;
 });
 ipcMain.handle("lighting-early-clean", async () => {
   if (!lighting) throw new Error("Lighting is unavailable");
+  eqCheck?.stop();
   const state = await lighting.startClub("early_clean");
   setConfig({ lightingEnabled: true });
   return state;
