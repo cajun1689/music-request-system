@@ -1,3 +1,5 @@
+import { BoothRoute } from "./booth-route";
+import { normalizeMac } from "./visuals-discovery";
 import { randomBytes } from "crypto";
 import * as dgram from "dgram";
 import * as net from "net";
@@ -58,6 +60,8 @@ interface Options {
   onStatus: (status: VisualStatus) => void;
   socketFactory?: () => dgram.Socket;
   now?: () => number;
+  lookup?: (address: string) => string | Promise<string>;
+  onResolved?: (ip: string) => void;
 }
 
 /** A read-only consumer of the current MA lease. Never opens a lighting socket or sends a command to MA. */
@@ -66,6 +70,13 @@ export class VisualsSender {
   private interval: ReturnType<typeof setInterval> | null = null;
   private socket: dgram.Socket | null = null;
   private scope = "";
+  private mac = "";
+  private route: BoothRoute | null = null;
+  private retryAt = -Infinity;
+  private now() { return this.options.now?.() ?? performance.now(); }
+  onBoothBeacon(data: Buffer, source: string, port: number) {
+    if (this.bound && this.interval) return this.route?.receive(data, source, port);
+  }
   private session = "";
   private generation = 0;
   private sequence = 0;
@@ -91,21 +102,25 @@ export class VisualsSender {
   }
 
   private publishSending(eq = this.status.eq): void {
-    this.publish("sending", "Sending UDP 9160. Confirm reception on the Windows PC." + this.cue, eq);
+    this.publish("sending", (this.mac ? "Receiver MAC verified · " + this.status.address + " · UDP 9160."
+      : "Sending UDP 9160. Confirm reception on the Windows PC.") + this.cue, eq);
   }
 
   private scopeOf(lease: VisualLease): string {
     return [lease.consoleAddress, lease.network.address, lease.network.name, lease.network.netmask].join("|");
   }
 
-  start(address: string): VisualStatus {
+  start(address: string, mac = ""): VisualStatus {
     if (this.interval) throw new Error("Turn visuals off before changing the destination.");
     const lease = this.options.lease();
     if (!lease) throw new Error("Enable Music connectors and acquire control of the booth MA first.");
-    if (typeof address !== "string" || address.length > 15 || !validVisualAddress(address, lease)) {
+    this.mac = normalizeMac(mac);
+    if (this.mac && !validVisualAddress(address, lease)) address = "";
+    if (!this.mac && (typeof address !== "string" || address.length > 15 || !validVisualAddress(address, lease))) {
       throw new Error("Enter the visuals PC’s unicast IPv4 address on the booth network.");
     }
     this.scope = this.scopeOf(lease);
+    this.retryAt = -Infinity;
     this.status.address = address;
     this.publish("waiting", "Opening visuals output…");
     this.interval = setInterval(() => this.pump(), FRAME_MS);
@@ -115,6 +130,8 @@ export class VisualsSender {
   }
 
   private close(): void {
+    this.route?.close();
+    this.route = null;
     const socket = this.socket;
     this.socket = null;
     this.bound = false;
@@ -142,7 +159,7 @@ export class VisualsSender {
   }
 
   onA9(controls: A9Controls): void {
-    if (!this.socket || !controls || !validControls(controls)) return;
+    if (!this.socket || !controls || !validControls(controls) || (this.mac && !this.route?.address())) return;
     if (this.a9.fx !== controls.fx || this.a9.depth !== controls.depth || this.a9.effect !== controls.effect
         || this.a9.low !== controls.low || this.a9.cross !== controls.cross
         || this.a9.mid !== controls.mid || this.a9.high !== controls.high) {
@@ -156,7 +173,7 @@ export class VisualsSender {
     const socket = this.socket;
     if (!this.interval || !socket || !this.bound || !this.djFrameSent || this.status.state !== "sending") return;
     const lease = this.options.lease();
-    if (!lease || source !== lease.consoleAddress || this.generation !== lease.generation
+    if (!lease || (this.mac && this.route?.address() !== this.status.address) || source !== lease.consoleAddress || this.generation !== lease.generation
         || this.scopeOf(lease) !== this.scope || !validVisualAddress(this.status.address, lease)
         || !validMAPalette(report)) return;
     const value = "v1|" + this.session + "|" + report.slice(3);
@@ -172,6 +189,13 @@ export class VisualsSender {
     this.publishSending();
   }
 
+  private socketFailure(message: string): void {
+    if (!this.mac) return this.fail(message);
+    this.close();
+    this.retryAt = this.now() + 2000;
+    this.publish("waiting", "Reconnecting to the booth. " + message);
+  }
+
   private open(lease: VisualLease): void {
     this.close();
     this.publish("waiting", "Opening visuals output…");
@@ -180,8 +204,28 @@ export class VisualsSender {
     this.sequence = 0;
     this.lastSent = -Infinity;
     const socket = this.socket = this.options.socketFactory?.() ?? dgram.createSocket("udp4");
+    if (this.mac) {
+      this.route = new BoothRoute(this.mac, this.status.address, lease, {
+        lease: this.options.lease, now: () => this.now(), lookup: this.options.lookup,
+        send: (packet, ip) => {
+          if (this.socket !== socket || !this.bound) return;
+          try { socket.send(packet, VISUALS_PORT, ip, () => {}); } catch { /* Retry on a fresh beacon. */ }
+        },
+        verified: ip => {
+          if (this.socket !== socket || !this.interval) return;
+          this.status.address = ip;
+          this.session = randomBytes(12).toString("hex");
+          this.sequence = 0;
+          this.lastSent = -Infinity;
+          this.djFrameSent = false;
+          this.cue = "";
+          this.a9 = DEFAULT_A9;
+          try { this.options.onResolved?.(ip); } catch { /* The in-memory route is still usable. */ }
+        }
+      });
+    }
     socket.on("error", error => {
-      if (this.socket === socket) this.fail("Visuals output stopped. " + error.message);
+      if (this.socket === socket) this.socketFailure("Visuals output stopped. " + error.message);
     });
     socket.bind(0, lease.network.address, () => {
       if (this.socket === socket) this.bound = true;
@@ -198,13 +242,26 @@ export class VisualsSender {
         this.publish("waiting", "Paused until this Mac owns the booth MA again.");
         return;
       }
+      if (this.mac && this.scopeOf(lease) !== this.scope) {
+        this.close();
+        this.scope = this.scopeOf(lease);
+      }
       if (this.scopeOf(lease) !== this.scope) {
         this.fail("Booth network changed. Check the destination and enable visuals again.");
         return;
       }
+      if (this.now() < this.retryAt) return;
       if (!this.socket || this.generation !== lease.generation) this.open(lease);
       const socket = this.socket;
       if (!socket || !this.bound) return;
+      if (this.mac) {
+        this.route?.tick();
+        if (!this.route?.address()) {
+          this.djFrameSent = false;
+          this.publish("waiting", "Finding the saved receiver. Check the PC is in MAC mode and allows this Mac.");
+          return;
+        }
+      }
       const now = this.options.now?.() ?? performance.now();
       if (this.cue && now >= this.cueUntil) {
         this.cue = "";
@@ -221,15 +278,15 @@ export class VisualsSender {
       this.changed = false;
       const eq: VisualStatus["eq"] = [this.a9.low, this.a9.mid, this.a9.high];
       socket.send(packet, VISUALS_PORT, this.status.address, error => {
-        if (this.socket !== socket) return;
-        if (error) this.fail("Visuals output stopped. " + error.message);
+        if (this.socket !== socket || (this.mac && !this.route?.address())) return;
+        if (error) this.socketFailure("Visuals output stopped. " + error.message);
         else {
           this.djFrameSent = true;
           this.publishSending(eq);
         }
       });
     } catch (error) {
-      this.fail("Visuals output stopped. " + String(error));
+      this.socketFailure("Visuals output stopped. " + String(error));
     }
   }
 }

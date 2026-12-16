@@ -8,6 +8,7 @@ export type DJSoftwareType = "rekordbox" | "serato" | "djay" | "showkontrol" | "
 
 export interface ConfigSchema {
   visualsAddress?: string;
+  visualsMac?: string;
   boothAdapterMac?: string;
   lightingEnabled: boolean;
   lightingLegacyMigrated: boolean;
@@ -173,6 +174,11 @@ export function saveBoothAdapter(mac: string): void {
 
 // Read the booth preference without loading credentials. Only a separate
 // rehearsal build may carry a venue-specific default for the crew.
+export function getBoothMac(): string {
+  const value = store.get("visualsMac");
+  return value === undefined ? "" : typeof value === "string" ? value : "invalid";
+}
+
 export function getVisualsAddress(): string {
   const configured = store.get("visualsAddress");
   const fallback = rehearsal ? require("../../package.json").rehearsalVisualsAddress : "";

@@ -5,6 +5,11 @@ import { performance } from "perf_hooks";
 import { LightingReply, LightingOperation, LIGHTING_REPLY_PORT, LIGHTING_COMMAND_PORT, lightingCommand, oscCommand, parseLightingReply, parseMAPalette, privateIPv4 } from "./lighting-protocol";
 
 export interface LightingNetwork { name: string; address: string; broadcast: string; netmask: string; mac: string }
+const BEACON_PREFIX = Buffer.from("FNMVIS1|", "ascii");
+function sameNetwork(a: LightingNetwork, b: LightingNetwork): boolean {
+  return a.name === b.name && a.address === b.address && a.netmask === b.netmask
+    && a.broadcast === b.broadcast && a.mac?.toLowerCase() === b.mac?.toLowerCase();
+}
 function sameSubnet(address: string, network: LightingNetwork): boolean {
   const a = address.split(".").map(Number), b = network.address.split(".").map(Number), mask = network.netmask.split(".").map(Number);
   return a.length === 4 && b.length === 4 && mask.length === 4 && a.every((octet, i) => (octet & mask[i]) === (b[i] & mask[i]));
@@ -35,6 +40,7 @@ export interface LightingControllerOptions {
   connectors: MusicConnectors;
   onStatus: (status: LightingStatus) => void;
   onPalette?: (source: string, report: string) => void;
+  onBoothBeacon?: (data: Buffer, source: string, port: number) => void;
   networkInterfaces?: () => LightingNetwork[];
   legacyNeedsMigration?: () => boolean;
   label?: string;
@@ -80,6 +86,16 @@ export class LightingController {
     this.socket = socket;
     socket.on("message", (data, info) => {
       if (this.socket !== socket || !privateIPv4(info.address)) return;
+      if (data.subarray(0, BEACON_PREFIX.length).equals(BEACON_PREFIX)) {
+        const lease = this.getVisualLease();
+        if (this.options.onBoothBeacon && lease && sameSubnet(info.address, lease.network)
+            && data.length > BEACON_PREFIX.length && data.every(byte => byte >= 32 && byte <= 126)) {
+          try {
+            Promise.resolve(this.options.onBoothBeacon(data, info.address, info.port)).catch(() => {});
+          } catch { /* Keep lighting independent. */ }
+        }
+        return;
+      }
       const reply = parseLightingReply(data);
       if (!reply) {
         if (!this.options.onPalette || this.getVisualLease()?.consoleAddress !== info.address) return;
@@ -145,7 +161,7 @@ export class LightingController {
     let found: Awaited<typeof attempts[number]>;
     try { found = await Promise.any(attempts); } catch { throw new Error("MA not found. The booth needs the DJ Bridge plugin and OSC feedback setup."); }
     if (epoch !== this.epoch) return false;
-    this.network = found.network;
+    this.network = { ...found.network };
     this.emit({ address: found.reply.address, station: found.reply.station, owner: found.reply.ownerLabel === "-" ? null : found.reply.ownerLabel,
       timer: found.reply.timer, colors: found.reply.colors, opening: found.reply.opening, error: null });
     return true;
@@ -162,7 +178,13 @@ export class LightingController {
     if (!this.current.enabled || this.busy) return;
     this.busy = true; const epoch = this.epoch;
     try {
-      if (!this.network || !this.current.address || manualAddress) await this.discover(manualAddress, epoch);
+      // An interface can disappear or change IP even while the MA still
+      // responds via another route. Drop this lease before rediscovery.
+      const active = this.network;
+      if (this.socket && active && !this.networks().some(n => sameNetwork(active, n))) {
+        throw new Error("Booth adapter changed. Reconnecting to the MA.");
+      }
+      if (!active || !this.current.address || manualAddress) await this.discover(manualAddress, epoch);
       if (epoch !== this.epoch || !this.network || !this.current.address) return;
       // Use the start of the request, not the time the reply arrives. Never
       // extend the visual sender past a lease after a laptop sleeps.

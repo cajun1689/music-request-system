@@ -185,6 +185,8 @@ namespace Gaslight
         readonly IPEndPoint arena, syn;
         Socket controls, audio, sender;
         bool disposed;
+        readonly bool automatic;
+        internal Action<string,string> Challenge { get; set; }
 
         static Socket Open(IPAddress ip, int port)
         {
@@ -198,7 +200,12 @@ namespace Gaslight
         }
 
         public Ports(string bindAddress, int port, int arenaPort, int synPort, int audioPort, bool live)
+            : this(bindAddress, port, arenaPort, synPort, audioPort, live, false) {}
+
+        internal Ports(string bindAddress, int port, int arenaPort, int synPort, int audioPort, bool live, bool followLan)
         {
+            automatic = followLan;
+            if (automatic && port != 9160) throw new ArgumentException("Automatic addressing requires UDP 9160.");
             IPAddress ip;
             if (!IPAddress.TryParse(bindAddress, out ip) || ip.AddressFamily != AddressFamily.InterNetwork ||
                 ip.ToString() != bindAddress) throw new ArgumentException("Expected a local IPv4 address", "bindAddress");
@@ -214,17 +221,51 @@ namespace Gaslight
             arena = new IPEndPoint(IPAddress.Loopback, arenaPort);
             syn = new IPEndPoint(IPAddress.Loopback, synPort);
             try {
-                controls = Open(ip, port);
+                if (!automatic) controls = Open(ip, port);
                 if (audioPort != 0) audio = Open(IPAddress.Loopback, audioPort);
                 if (live) sender = Open(IPAddress.Loopback, 0);
             } catch { Dispose(); throw; }
+        }
+
+        // Only the LAN socket follows DHCP. Keep local OSC and audio independent.
+        internal void BindLan(string address)
+        {
+            if (!automatic || disposed) throw new InvalidOperationException("No automatic receiver.");
+            if (controls != null) { controls.Close(); controls = null; }
+            if (address == null) return;
+            var ip = IPAddress.Parse(address);
+            byte[] b = ip.GetAddressBytes();
+            if (b.Length != 4 || !(b[0] == 10 || (b[0] == 172 && b[1] >= 16 && b[1] <= 31) ||
+                (b[0] == 192 && b[1] == 168))) throw new ArgumentException("Expected a private Ethernet address.");
+            var next = Open(ip, 9160);
+            try {
+                next.SetSocketOption(SocketOptionLevel.IP, SocketOptionName.PacketInformation, true);
+                next.EnableBroadcast = true;
+                controls = next;
+            } catch { next.Close(); throw; }
+        }
+
+        internal void SendBeacon(string destination, string beacon)
+        {
+            if (!automatic || controls == null) return;
+            controls.SendTo(Encoding.ASCII.GetBytes(beacon), new IPEndPoint(IPAddress.Parse(destination), 9150));
+        }
+
+        internal static string ChallengeNonce(byte[] data, int size, IPAddress destination, IPAddress local)
+        {
+            if (size != 32 || data == null || data.Length < size || local == null || !local.Equals(destination)) return null;
+            string raw = Encoding.ASCII.GetString(data, 0, size);
+            if (!raw.StartsWith("FNMVISQ|", StringComparison.Ordinal)) return null;
+            for (int i=8; i<size; i++)
+                if (!(raw[i] >= 'a' && raw[i] <= 'f' || raw[i] >= '0' && raw[i] <= '9')) return null;
+            return raw.Substring(8);
         }
 
         public int Poll(Action<string,string,object> onMessage)
         {
             if (disposed) throw new ObjectDisposedException("Ports");
             if (onMessage == null) throw new ArgumentNullException("onMessage");
-            int count = Drain(controls, false, onMessage);
+            int count = controls == null ? 0 : Drain(controls, false, onMessage);
             if (audio != null) count += Drain(audio, true, onMessage);
             return count;
         }
@@ -235,11 +276,24 @@ namespace Gaslight
             EndPoint source = new IPEndPoint(IPAddress.Any, 0);
             for (int i = 0; i < (telemetry ? 128 : MaxPerPort) && !disposed && socket.Poll(0, SelectMode.SelectRead); ++i) {
                 int size;
-                try { size = socket.ReceiveFrom(buffer, ref source); }
+                IPAddress destination = null;
+                try {
+                    if (!telemetry && automatic) {
+                        IPPacketInformation info;
+                        SocketFlags flags = SocketFlags.None;
+                        size = socket.ReceiveMessageFrom(buffer, 0, buffer.Length, ref flags, ref source, out info);
+                        destination = info.Address;
+                    } else size = socket.ReceiveFrom(buffer, ref source);
+                }
                 catch (SocketException ex) {
                     if (ex.SocketErrorCode == SocketError.WouldBlock) break;
                     if (ex.SocketErrorCode == SocketError.MessageSize || ex.SocketErrorCode == SocketError.ConnectionReset) continue;
                     throw;
+                }
+                if (!telemetry && automatic && size == 32 && buffer[0] == (byte)'F') {
+                    string nonce = ChallengeNonce(buffer, size, destination, ((IPEndPoint)socket.LocalEndPoint).Address);
+                    if (nonce != null && Challenge != null) Challenge(((IPEndPoint)source).Address.ToString(), nonce);
+                    continue;
                 }
                 count += Route(telemetry, ((IPEndPoint)source).Address, buffer, size, deliver);
             }

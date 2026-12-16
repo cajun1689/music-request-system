@@ -145,12 +145,13 @@ namespace Gaslight {
             }
             for(int i=1;i<=16;i++) Check(FlowNames[i]!=null,"missing flow "+i);
         }
-        public void CheckLive() {
+        public void CheckLive() { CheckLive(false); }
+        public void CheckLive(bool automatic) {
             if(PaletteRelay) for(int i=1;i<=16;i++) Check(Flows[i]!=null,"load Flows.txt before palette matching");
-            Check(OnLan(Bind),"enter a private PC address for Live");
+            Check(automatic || OnLan(Bind),"enter a private PC address for Live");
             Check(EqLayer+ExtraLayer+OverlayLayer>0 || Track || Array.Exists(Colors,x=>x!=""), "no outputs assigned");
-            Check(!Track || DJs.Count>0, "Track requires DJ allowlist");
-            Check(EqLayer==0 || DJs.Count>0 || (Energy && AudioPort>0), "set DJ to the approved Mac address for EQ");
+            Check(automatic || !Track || DJs.Count>0, "Track requires DJ allowlist");
+            Check(automatic || EqLayer==0 || DJs.Count>0 || (Energy && AudioPort>0), "set DJ to the approved Mac address for EQ");
             Check((!AutoPeak && !Energy) || AudioPort>0,"audio analysis requires AudioPort");
         }
         public static Setup Load(string folder) {

@@ -51,8 +51,8 @@ test('offline Find MA cannot reuse a previous network when enabling after an ada
   saved = wired.mac;
   await c.enable();
   assert.equal(c.canChangeAdapter(), false);
-  assert.equal(started, wired);
-  assert.equal(c.getVisualLease().network, wired);
+  assert.deepEqual(started, wired);
+  assert.deepEqual(c.getVisualLease().network, wired);
 });
 
 test('adapter picker shows the current address, locks while live and can clear a missing choice', async () => {
@@ -76,4 +76,95 @@ test('adapter picker shows the current address, locks while live and can clear a
   update({enabled:true,state:'ready'}); assert.equal(picker.disabled,true);
   picker.value='';await picker.change();assert.equal(saved,wired.mac);
   update({enabled:false,state:'off'});await picker.change();assert.equal(saved,'');
+});
+
+const masked = '02:00:00:00:00:00';
+const en0 = {...wifi, mac:masked}, en9 = {...wired, mac:masked};
+
+test('macOS masked MACs require a unique, explicitly named interface and address', () => {
+  const list = adapterChoices([en0,en9], 'if:en9');
+  assert.deepEqual(list.choices.map(c=>c.value), ['if:en0','if:en9']);
+  assert.match(list.choices[1].label, /interface only/);
+  assert.equal(list.selected, 'if:en9');
+  assert.throws(()=>boothNetworks([en9], masked));
+  assert.equal(adapterChoices([en9], masked).selected, 'unavailable');
+  assert.equal(adapterChoices([wired], '').choices[0].value, wired.mac);
+  assert.deepEqual(boothNetworks([en0,en9], ''), [en0,en9]);
+  for (const rows of [[en0],[wired],[en0,{...en9,address:en0.address}],[en9,{...en0,name:'en9'}]]) {
+    assert.throws(()=>boothNetworks(rows, 'if:en9'));
+  }
+});
+
+function simulatedBooth(t, networks, onBoothBeacon) {
+  const socket = new EventEmitter(), sent = [], events = [];
+  socket.bind = () => socket.emit('listening');
+  socket.setBroadcast = socket.close = () => {};
+  const c = new LightingController({
+    onStatus(){}, networkInterfaces:networks, socketFactory:()=>socket, onBoothBeacon,
+    connectors:{async start(n){events.push(['start',n.address]);},async stop(){events.push(['stop']);}}
+  });
+  c.request = async (op, address, n) => {
+    sent.push([op, n.address]);
+    return {address:'192.168.2.10', owner:c.ownerId, result:op === 'claim'?'claimed':op, leaseSeconds:10};
+  };
+  t.after(()=>c.disable());
+  return {socket,c,sent,events};
+}
+
+test('a changed or missing preferred interface drops the lease before reconnecting on its current IP', async t => {
+  let rows = [en0,en9];
+  const {c,sent,events} = simulatedBooth(t, ()=>boothNetworks(rows, 'if:en9'));
+  await c.enable();
+  const lease = c.getVisualLease();
+  await c.tick();
+  assert.equal(c.getVisualLease().generation, lease.generation);
+  const changed = {...en9,address:'192.168.2.42'};
+  rows = [{...en0,address:en9.address}, changed];
+  sent.length = 0;
+  await c.tick();
+  assert.equal(c.getVisualLease(), null);
+  assert.deepEqual(sent, []);
+  assert.deepEqual(events, [['start',en9.address],['stop']]);
+  await c.tick();
+  assert.equal(c.getVisualLease().network.address, changed.address);
+  assert.ok(c.getVisualLease().generation > lease.generation);
+  assert.ok(sent.every(([,ip]) => ip === changed.address));
+  rows = [en0,{...changed,netmask:'255.255.255.128',broadcast:'192.168.2.127'}];
+  await c.tick();
+  assert.equal(c.getVisualLease(), null);
+  await c.tick();
+  assert.equal(c.getVisualLease().network.netmask, '255.255.255.128');
+  rows = [en0];
+  sent.length = 0;
+  await c.tick(); await c.tick();
+  assert.equal(c.getVisualLease(), null);
+  assert.deepEqual(sent, []);
+  rows = [en9];
+  await c.tick();
+  assert.equal(c.getVisualLease().network.address, en9.address);
+});
+
+test('only live local ASCII booth beacons reach the isolated callback on the lighting socket', async t => {
+  const received = [];
+  const {c,socket} = simulatedBooth(t, ()=>[wired], (...args)=>{
+    received.push(args);
+    if (received.length === 1) throw Error('isolated');
+    return Promise.reject(Error('async failure'));
+  });
+  const good = Buffer.from('FNMVIS1|ABC|123');
+  const send = (data=good,address='192.168.2.12') => socket.emit('message', data, {address,port:9160});
+  await c.open();
+  send();
+  await c.enable();
+  for (const invalid of ['FNMVIS1|','FNMVIS1|a\0','FNMVIS2|a','FNMVIS1|é','/fnm/ma']) send(Buffer.from(invalid));
+  send(good,'192.168.5.20');send(good,'8.8.8.8');
+  assert.deepEqual(received,[]);
+  send();
+  assert.deepEqual(received,[[good,'192.168.2.12',9160]]);
+  send();
+  await new Promise(setImmediate);
+  assert.equal(c.getStatus().state,'ready');
+  c.visualLeaseUntil=Date.now()-1;
+  send();
+  assert.equal(received.length,2);
 });

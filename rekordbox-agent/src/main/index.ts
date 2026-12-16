@@ -15,6 +15,7 @@ import {
   getConfig,
   getEffectivePushSourceId,
   getBoothAdapter,
+  getBoothMac,
   saveBoothAdapter,
   getVisualsAddress,
   saveVisualsAddress,
@@ -77,6 +78,7 @@ import { LightingController, lightingNetworks } from "./lighting-controller";
 import { adapterChoices, boothNetworks } from "./booth-adapter";
 import { EQCheck } from "./eq-check";
 import { checkScene, checkRoute } from "./visuals-soundcheck";
+import { normalizeMac } from "./visuals-discovery";
 import { VisualsSender } from "./visuals-sender";
 import { LightingConnectors } from "./lighting-connectors";
 import { legacyLightingFiles, migrateLegacyLighting } from "./lighting-legacy";
@@ -95,8 +97,12 @@ let lighting: LightingController | null = null;
 let eqCheck: EQCheck | null = null;
 const visuals = new VisualsSender({
   lease: () => lighting?.getVisualLease() ?? null,
+  onResolved: address => {
+    if (getVisualsAddress() !== address) saveVisualsAddress(address);
+  },
   onStatus: (value) => {
-    if (!isQuitting && mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send("visuals-status", value);
+    if (!isQuitting && mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send("visuals-status",
+      value.state === "sending" ? { ...value, savedAddress: getVisualsAddress() } : value);
   },
 });
 let lightingCleanupComplete = false;
@@ -915,6 +921,7 @@ function initializeLighting(): void {
   });
   lighting = new LightingController({ connectors,
     networkInterfaces: () => boothNetworks(lightingNetworks(), getBoothAdapter()),
+    onBoothBeacon: (data, source, port) => visuals.onBoothBeacon(data, source, port),
     onPalette: (source, report) => visuals.onPalette(source, report),
     legacyNeedsMigration: () => !getConfig().lightingLegacyMigrated && legacyLightingFiles().length > 0,
     onStatus: (value) => {
@@ -1075,6 +1082,8 @@ ipcMain.handle(
       ...(partial as Partial<ConfigSchema>),
     };
 
+    delete proposed.visualsMac;
+    delete proposed.visualsAddress;
     delete proposed.boothAdapterMac; // Only change the adapter via the guarded booth control.
     if (proposed.softwareType === "showkontrol") {
       const generatedSourceId = `${proposed.sourceId.trim() || "booth"}-showkontrol`;
@@ -1458,7 +1467,7 @@ ipcMain.handle("quit-and-install", () => {
 const previewConfig = rehearsal ? require("../../package.json") : null;
 const soundcheck = previewConfig?.rehearsalVisualsSource && previewConfig?.rehearsalVisualsAddress
   ? { source: previewConfig.rehearsalVisualsSource, destination: previewConfig.rehearsalVisualsAddress } : null;
-ipcMain.handle("visuals-status", () => ({ ...visuals.getStatus(), savedAddress: getVisualsAddress(), soundcheck }));
+ipcMain.handle("visuals-status", () => ({ ...visuals.getStatus(), savedAddress: getVisualsAddress(), savedMac: getBoothMac(), soundcheck }));
 if (soundcheck) {
   let testing = false, nextCheck = 0;
   ipcMain.handle("visuals-soundcheck", async event => {
@@ -1466,7 +1475,7 @@ if (soundcheck) {
     const idle = () => !isQuitting && !!win && win === mainWindow && !win.isDestroyed() && win.isVisible()
       && event.sender === win.webContents && event.senderFrame === win.webContents.mainFrame
       && !lighting?.getStatus().enabled && visuals.getStatus().state === "off"
-      && getVisualsAddress() === soundcheck.destination;
+      && !getBoothMac() && getVisualsAddress() === soundcheck.destination;
     if (!win || !idle() || testing || Date.now() < nextCheck) throw new Error("Soundcheck unavailable. Stop output and wait six seconds.");
     testing = true;
     try {
@@ -1483,10 +1492,19 @@ if (soundcheck) {
     } finally { testing = false; }
   });
 }
+ipcMain.handle("booth-mac-save", (event, value: unknown) => {
+  if (isQuitting || event.sender !== mainWindow?.webContents || ["waiting", "sending"].includes(visuals.getStatus().state)) {
+    throw new Error("Stop sending before changing the receiver.");
+  }
+  const mac = normalizeMac(value);
+  setConfig({ visualsMac: mac });
+  return mac;
+});
 ipcMain.handle("visuals-save", (event, value: unknown) => {
   if (isQuitting || event.sender !== mainWindow?.webContents || ["waiting", "sending"].includes(visuals.getStatus().state)) {
     throw new Error("Stop sending before changing the saved address.");
   }
+  if (getBoothMac()) throw new Error("Clear the receiver MAC to use a manual address.");
   return saveVisualsAddress(value);
 });
 ipcMain.handle("eq-check-status", () => eqCheck?.getStatus());
@@ -1499,7 +1517,8 @@ ipcMain.handle("visuals-start", (event, address: unknown) => {
   if (isQuitting || event.sender !== mainWindow?.webContents || typeof address !== "string") {
     throw new Error("Invalid visuals request");
   }
-  return visuals.start(address.trim());
+  const mac = getBoothMac();
+  return visuals.start(mac ? getVisualsAddress() : address.trim(), mac);
 });
 ipcMain.handle("visuals-stop", () => visuals.stop());
 

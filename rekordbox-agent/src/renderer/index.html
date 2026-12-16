@@ -585,7 +585,7 @@
       <details id="lighting-settings" style="margin-top:10px;font-size:11px;color:var(--text-dim)"><summary>Connection and saved levels</summary>
         <label for="booth-adapter">Booth adapter on this Mac</label>
         <select id="booth-adapter" disabled><option value="">Automatic</option></select>
-        <p style="margin-top:6px">Turn off Music connectors to choose an adapter. Bridge remembers its MAC address and checks its current IP when connecting. If the IP changes, update the Windows receiver allowlist.</p>
+        <p style="margin-top:6px">Turn off Music connectors to choose an adapter. Bridge follows the selected adapter by MAC or, if hidden, by interface name. Enable MAC mode on both ends to follow IP changes for visuals.</p>
         <label for="lighting-address">MA address (optional)</label><input id="lighting-address" type="text" placeholder="Find automatically" maxlength="15">
         <p style="margin-top:8px">Stage 70% · Dance 80% · Garage 65% · PARs 55% · Bar 60% · Strobes 50%.</p>
         <p style="margin-top:6px">Start Club Night restores these levels after a 30-second movers-only white opening: phased pulses and wide, slow movement. Normal colors and automation then begin. Requires the booth's DJ Bridge plugin.</p>
@@ -599,12 +599,22 @@
         <span class="card-title">Club visuals</span>
         <span id="visuals-state" class="status-badge idle">Off</span>
       </summary>
-      <label for="visuals-address">Windows PC · Wired IPv4</label>
+      <label for="visuals-address" id="visuals-address-label">Windows PC · Wired IPv4</label>
       <div class="visuals-controls">
-        <input id="visuals-address" type="text" style="min-width:0" placeholder="Enter booth IP" maxlength="15" autocomplete="off" spellcheck="false">
+        <input id="visuals-address" type="text" style="min-width:0" placeholder="Enter booth IP" maxlength="15" autocomplete="off" spellcheck="false" disabled>
         <button class="btn secondary" id="visuals-save" type="button" disabled>Save</button>
         <button class="btn" id="visuals-toggle" type="button" disabled>Send visuals data</button>
       </div>
+      <details id="visuals-mac-settings" class="visuals-note" hidden>
+        <summary id="visuals-mac-summary">Follow IP changes by MAC · Off</summary>
+        <label for="visuals-mac">Windows PC · Ethernet MAC address</label>
+        <div class="visuals-controls">
+          <input id="visuals-mac" type="text" placeholder="00-11-22-33-44-55" maxlength="17" autocomplete="off" spellcheck="false" aria-describedby="visuals-mac-hint" disabled>
+          <button class="btn secondary" id="visuals-mac-save" type="button" disabled>Save MAC</button>
+          <button class="btn secondary" id="visuals-mac-clear" type="button" disabled>Clear MAC</button>
+        </div>
+        <p class="visuals-note" id="visuals-mac-hint">Save the receiver’s Ethernet MAC to follow its IP changes. Clear the MAC to enter an IP manually.</p>
+      </details>
       <p id="visuals-source" class="visuals-note" hidden></p>
       <p id="visuals-detail" role="status" style="font-size:11px;color:var(--text-dim);margin-top:8px"></p>
       <div id="soundcheck" hidden>

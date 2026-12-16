@@ -13,6 +13,7 @@ try {
     },
     checkVisualScene: function () { return ipcRenderer.invoke("visuals-soundcheck"); },
     saveVisualsAddress: function (address) { return ipcRenderer.invoke("visuals-save", address); },
+    saveBoothMac: function (mac) { return ipcRenderer.invoke("booth-mac-save", mac); },
     getVisualsStatus: function () { return ipcRenderer.invoke("visuals-status"); },
     startVisuals: function (address) { return ipcRenderer.invoke("visuals-start", address); },
     stopVisuals: function () { return ipcRenderer.invoke("visuals-stop"); },

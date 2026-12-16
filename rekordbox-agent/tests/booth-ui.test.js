@@ -49,6 +49,71 @@ test('crew preset and address edits never enable a sender and are distinct from 
   assert.equal(address,'');assert.equal(sent,0);
 });
 
+test('receiver MAC follows sender updates without an initial IP, then clears back to manual entry',async()=>{
+  const receiver='00:11:22:33:44:55', started=[], saved=[];
+  let lighting, update;
+  const el=await screen('visuals',{
+    onLightingStatus(fn){lighting=fn;}, onVisualsStatus(fn){update=fn;},
+    async getLightingStatus(){return {enabled:false,state:'off'};},
+    async getVisualsStatus(){return {address:'',savedAddress:'',savedMac:'',state:'off'};},
+    async saveBoothMac(value){saved.push(value);return value.replaceAll('-',':');},
+    async saveVisualsAddress(){assert.fail('Pinned receiver must block manual saves');},
+    async startVisuals(ip){started.push(ip);return {state:'waiting',address:'',detail:'Finding receiver'};},
+    async stopVisuals(){return {state:'off',address:''};}
+  });
+  const mac=el('visuals-mac'), save=el('visuals-mac-save'), clear=el('visuals-mac-clear');
+  const ip=el('visuals-address'), send=el('visuals-toggle');
+  mac.value='00-11-22-33-44-55'; mac.input(); await save.click();
+  assert.equal(mac.value,receiver);
+  assert.ok(ip.disabled && send.disabled);
+  assert.deepEqual(started,[]);
+  lighting({enabled:true,state:'ready'});
+  assert.equal(send.disabled,false);
+  await send.click();
+  assert.deepEqual(started,['']);
+  assert.ok(mac.disabled && save.disabled && clear.disabled && ip.disabled);
+  assert.equal(el('visuals-detail').textContent,'Finding receiver');
+  await clear.click();
+  update({state:'sending',address:'10.0.0.44',savedAddress:'10.0.0.43',detail:'Sending'});
+  assert.equal(ip.value,'10.0.0.44');
+  update({state:'sending',address:'10.0.0.45',savedAddress:'10.0.0.45',savedMac:receiver,detail:'Sending'});
+  assert.equal(ip.value,'10.0.0.45');
+  await save.click(); await clear.click();
+  await send.click();
+  assert.ok(ip.disabled && !mac.disabled && !clear.disabled);
+  assert.equal(ip.value,'10.0.0.45');
+  assert.deepEqual(saved,['00-11-22-33-44-55']);
+  ip.value='10.0.0.99'; ip.input(); await el('visuals-save').click();
+  assert.equal(ip.value,'10.0.0.45');
+  await clear.click();
+  assert.equal(mac.value,'');
+  assert.equal(ip.disabled,false);
+  assert.deepEqual(saved,['00-11-22-33-44-55','']);
+  await send.click();
+  assert.deepEqual(started,['','10.0.0.45']);
+});
+
+test('a saved MAC blocks stale manual targets and invalid MAC edits never start output',async()=>{
+  let calls=0;
+  const el=await screen('visuals',{
+    onLightingStatus(){}, onVisualsStatus(){},
+    async getLightingStatus(){return {enabled:true,state:'ready'};},
+    async getVisualsStatus(){return {state:'off',address:'',savedAddress:'10.0.0.15',savedMac:'00:11:22:33:44:55'};},
+    async saveBoothMac(){throw new Error('Invalid Ethernet address');},
+    async startVisuals(value){calls++;assert.equal(value,'');return {state:'waiting',address:'',detail:'Checking MAC'};}
+  });
+  const mac=el('visuals-mac'), send=el('visuals-toggle');
+  assert.equal(mac.value,'00:11:22:33:44:55');
+  assert.ok(el('visuals-address').disabled);
+  mac.value='invalid'; mac.input(); await el('visuals-mac-save').click();
+  assert.match(el('visuals-error').textContent,/Invalid Ethernet/);
+  assert.equal(send.disabled,true);
+  await send.click();
+  assert.equal(calls,0);
+  mac.value='00:11:22:33:44:55'; mac.input(); await send.click();
+  assert.equal(calls,1);
+});
+
 test('USB check renders both decks, clears disconnected levels and yields to Music connectors',async()=>{
   let lighting,update;
   const off={running:false,connected:false,values:Array(6).fill(-1)};

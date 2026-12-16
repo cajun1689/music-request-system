@@ -3,8 +3,70 @@ using System.IO;
 using System.Diagnostics;
 using System.Threading;
 using System.Globalization;
+using System.Net.Sockets;
 
 namespace Gaslight {
+    // Only this path follows DJ hardware. Direct XT data keeps its configured IP.
+    // One receiver thread runs Refresh, Receive, Challenge and the director.
+    internal sealed class BoothSession {
+        readonly BoothLan lan;
+        readonly Setup cfg;
+        readonly Inputs data;
+        readonly Action<string> bind;
+        readonly Action<string,string> send;
+        long refreshAt, replyAt;
+        public string Address {get; private set;}
+        public string Status {get; private set;}
+
+        internal BoothSession(BoothLan lan, Setup cfg, Inputs data, Action<string> bind, Action<string,string> send) {
+            this.lan=lan; this.cfg=cfg; this.data=data; this.bind=bind; this.send=send;
+        }
+        void Reset() {
+            // Keep sequence numbers and retired sessions. Reconnect establishes a
+            // new baseline, so missing mixes cannot advance Synesthesia on return.
+            data.DJ.Last=data.MA.Last=data.Relay.Last=-100000;
+            data.ChangedTrack=false; data.DJBaseline=true; data.RelayDJ="";
+            Address=null;
+            bind(null);
+        }
+        internal void Lost(long now, SocketException ex) {
+            Reset();
+            Status="retrying UDP 9160 ("+ex.SocketErrorCode+")";
+            refreshAt=now+2000;
+        }
+        string Beacon() {return "FNMVIS1|"+Address+"|"+lan.ReceiverMac;}
+        internal void Refresh(long now) {
+            if(now<refreshAt) return;
+            refreshAt=now+2000;
+            bool available=lan.Refresh();
+            if(!available || lan.Bind==cfg.MA) {
+                if(Address!=null) Reset();
+                Status=available?"address conflicts with MA":"waiting for wired Ethernet";
+                return;
+            }
+            if(Address!=lan.Bind) {
+                if(Address!=null) Reset();
+                bind(lan.Bind);
+                Address=lan.Bind;
+            }
+            Status="MAC "+lan.ReceiverMac;
+            send(lan.Broadcast,Beacon());
+        }
+        // Ports has already checked the literal query and unicast destination.
+        internal void Challenge(string ip,string nonce,long now) {
+            if(Address==null || ip==cfg.MA || now<replyAt || !lan.Approved(ip,now)) return;
+            replyAt=now+250;
+            send(ip,Beacon()+"|"+nonce);
+        }
+        internal bool Receive(string ip,string path,object value,long now) {
+            if(path!="/fnm/dj" && path!="/fnm/palette") return data.Input(ip,path,value,now);
+            if(Address==null || ip==cfg.MA || !lan.Approved(ip,now)) {data.Rejected++; return false;}
+            bool added=cfg.DJs.Add(ip);
+            try { return data.Input(ip,path,value,now); }
+            finally { if(added) cfg.DJs.Remove(ip); }
+        }
+    }
+
     public static class Show {
         static volatile bool done;
         static string Band(int v) {return v<0?"--":v.ToString();}
@@ -14,13 +76,13 @@ namespace Gaslight {
         static string Meter(Director d,int band) {
             return String.Format("{0,3}     {1,3:F0}%    {2,3:F0}%",Band(d.Data.EQ[band]),100*d.Value(band+1),100*d.Value(band+4));
         }
-        static void Panel(Setup cfg,Director d,long t,bool live,string mic) {
+        static void Panel(Setup cfg,Director d,long t,bool live,string mic,BoothSession booth) {
             if(Console.IsOutputRedirected) return;
             Inputs a=d.Data;
             string[] rows={
-                " FNM   /   GASLIGHT   "+(cfg.PaletteRelay?"Synesthesia + color   ":cfg.DJTrack?"Synesthesia only   ":"")+(live?"LIVE   Local OSC":"MONITOR   No output"),
-                " "+cfg.Bind+"  UDP 9160        Show: "+d.State.ToUpperInvariant()+"     "+(cfg.DJTrack?"PLAYLIST TIMER + MIXES":d.Tracking?"TRACK MODE":"LOCAL PLAYLIST"),
-                "",
+                " FNM   /   GASLIGHT   "+(cfg.PaletteRelay?"Synesthesia + color   ":cfg.DJTrack?"Synesthesia only   ":"")+(live?"LIVE   Local OSC":booth==null?"MONITOR   No output":"MONITOR   Discovery only"),
+                " "+(booth==null?cfg.Bind:booth.Address??"offline")+"  UDP 9160        Show: "+d.State.ToUpperInvariant()+"     "+(cfg.DJTrack?"PLAYLIST TIMER + MIXES":d.Tracking?"TRACK MODE":"LOCAL PLAYLIST"),
+                booth==null?"":" Auto MAC mode   "+booth.Status,
                 cfg.PaletteRelay?" XT via Bridge   "+Source(a.Relay,t):" grandMA3 XT     "+Source(a.MA,t),
                 cfg.PaletteRelay?" Clip color      "+d.ColorState:" Active palette  "+a.Palette+"  "+(cfg.Names[a.Palette]??"-")+"     Flow "+a.Flow+"    Look "+a.Look,
                 " DJ Bridge       "+Source(a.DJ,t),
@@ -118,10 +180,11 @@ namespace Gaslight {
                 if(mode=="playlist-test") { TestPlaylist(cfg); return 0; }
                 if(mode!="monitor" && mode!="live") throw new ArgumentException("Use monitor, demo, devices or live.");
                 bool live=mode=="live";
-                if(live) cfg.CheckLive();
-                if(cfg.Bind=="127.0.0.1") throw new ArgumentException("Set Bind in Gaslight.ini to this PC's private IPv4. Demo works without setup.");
+                BoothLan lan=BoothLan.Load(folder);
+                if(live) cfg.CheckLive(lan!=null);
+                if(lan==null && cfg.Bind=="127.0.0.1") throw new ArgumentException("Set Bind in Gaslight.ini to this PC's private IPv4. Demo works without setup.");
                 var clock=Stopwatch.StartNew();
-                using(Ports p=new Ports(cfg.Bind,9160,cfg.ArenaPort,cfg.SynPort,cfg.AudioPort,live)){
+                using(Ports p=new Ports(cfg.Bind,9160,cfg.ArenaPort,cfg.SynPort,cfg.AudioPort,live,lan!=null)){
                     Director d=new Director(cfg,p.Send);
                     McInput mic=null;
                     string note="off";
@@ -135,8 +198,18 @@ namespace Gaslight {
                     try {
                         if(!Console.IsOutputRedirected) Console.Clear();
                         Action<string,string,object> receive=(ip,path,val)=>{ d.Data.Input(ip,path,val,clock.ElapsedMilliseconds); };
+                        BoothSession booth=null;
+                        if(lan!=null) {
+                            booth=new BoothSession(lan,cfg,d.Data,p.BindLan,p.SendBeacon);
+                            p.Challenge=(ip,nonce)=>booth.Challenge(ip,nonce,clock.ElapsedMilliseconds);
+                            receive=(ip,path,val)=>booth.Receive(ip,path,val,clock.ElapsedMilliseconds);
+                        }
                         while(!done){
-                            p.Poll(receive);
+                            if(booth==null) p.Poll(receive);
+                            else {
+                                try { booth.Refresh(clock.ElapsedMilliseconds); p.Poll(receive); }
+                                catch(SocketException e) { booth.Lost(clock.ElapsedMilliseconds,e); }
+                            }
                             long t=clock.ElapsedMilliseconds;
                             if(t>=next) {
                                 if(!Console.IsInputRedirected && Console.KeyAvailable) {
@@ -155,7 +228,7 @@ namespace Gaslight {
                                 }
                                 d.Tick(t); next=t+35;
                             }
-                            if(t>=panel) {Panel(cfg,d,t,live,note);panel=t+150;}
+                            if(t>=panel) {Panel(cfg,d,t,live,note,booth);panel=t+150;}
                             Thread.Sleep(5);
                         }
                     } finally {
