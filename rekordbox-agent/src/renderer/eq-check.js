@@ -5,13 +5,23 @@
   const toggle = el('eq-toggle');
   const detail = el('eq-detail');
   let lighting = null, state = null, pending = false, failure = '';
+  function liveStatus() {
+    if (lighting.state !== 'ready') return 'USB is optional for CDJ network sync. Turn off Music connectors to test the knobs.';
+    if (lighting.a9USB) return lighting.a9Fresh
+      ? 'USB connected. On-air EQ appears above while sending.'
+      : 'USB connected. Waiting for the A9 on-air signal over PRO DJ LINK.';
+    if (!lighting.a9Fresh) return 'Waiting for A9 on-air data over PRO DJ LINK. USB knob effects are off.';
+    return lighting.tempoSource === 'Native CDJ'
+      ? 'Network only · CDJ tempo and A9 on-air data active. USB knob effects are off.'
+      : 'Network only · A9 on-air data active. Waiting for CDJ tempo. USB knob effects are off.';
+  }
   function render() {
     if (!state || !lighting) return;
     toggle.disabled = pending || (lighting.enabled && !state.running);
     toggle.textContent = state.running ? 'End check' : 'Check EQ';
     el('eq-panel').hidden = !state.running;
     detail.textContent = failure || (lighting.enabled
-      ? 'USB check is available with Music connectors off. On-air EQ appears above while sending.'
+      ? liveStatus()
       : state.running && state.connected
         ? 'Keep the faders down. Turn all six knobs and return them to noon.'
         : state.detail || 'Check both channels for two minutes without sending data.');

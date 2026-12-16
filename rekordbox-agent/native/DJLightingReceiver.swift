@@ -77,6 +77,7 @@ func displayName(_ endpoint: MIDIEndpointRef) -> String {
 }
 var a9 = A9Decoder()
 func reconnect() {
+    guard input != 0 else { return }
     let previous = connected
     var current = Set<MIDIEndpointRef>()
     for i in 0..<MIDIGetNumberOfSources() {
@@ -84,7 +85,7 @@ func reconnect() {
         if displayName(source) == "DJM-A9" { current.insert(source) }
     }
     let sources = current.count
-    if eqCheck && sources > 1 { current.removeAll() }
+    if sources > 1 { current.removeAll() }
     for source in connected.subtracting(current) { MIDIPortDisconnectSource(input, source) }
     connected.formIntersection(current)
     for source in current.subtracting(connected) {
@@ -98,10 +99,17 @@ func reconnect() {
     emit(["type": "usb", "connected": !connected.isEmpty, "changed": previous != connected, "sources": sources])
 }
 var estimator = Estimator(), lastReport = 0.0
-let midiOK = MIDIClientCreateWithBlock("DJ Bridge Lighting" as CFString, &client, { _ in queue.async { reconnect() } }) == noErr
-if midiOK {
+// USB is optional. Keep the DJ network receiver alive if MIDI starts late,
+// and retry the missing client, port or mixer without changing the MA lease.
+func checkUSB() {
+    if input != 0 { reconnect(); return }
+    if client == 0 && MIDIClientCreateWithBlock("DJ Bridge Lighting" as CFString, &client, { _ in queue.async { reconnect() } }) != noErr {
+        client = 0
+        emit(["type": "usb", "connected": false, "sources": 0])
+        return
+    }
     // The USB check only subscribes to mixer input. Do not create the virtual clock port.
-    if !eqCheck { _ = MIDISourceCreate(client, "A9 Network Beat" as CFString, &relay) }
+    if !eqCheck && relay == 0 { _ = MIDISourceCreate(client, "A9 Network Beat" as CFString, &relay) }
     let result = MIDIInputPortCreateWithBlock(client, "A9 clock" as CFString, &input, { list, _ in
         var p = UnsafeRawPointer(list).advanced(by: MemoryLayout<MIDIPacketList>.offset(of: \.packet)!).assumingMemoryBound(to: MIDIPacket.self)
         var count = 0
@@ -136,15 +144,19 @@ if midiOK {
                     emit(["type": "a9", "messages": Array(messages[i..<min(i+128, messages.count)])])
                 }
             }
-            guard !eqCheck, tickCount == 1 else { if tickCount > 1 { estimator.times.removeAll() }; return }
+            guard connected.count == 1, !eqCheck, tickCount == 1 else { if tickCount > 1 { estimator.times.removeAll() }; return }
             if let bpm = estimator.tick(received), received - lastReport >= 0.5 {
                 lastReport = received; emit(["type": "tempo", "bpm": bpm])
             }
         }
     })
-    if result == noErr { queue.async { reconnect() } }
-    else { emit(["type": "error", "message": "A9 MIDI input is unavailable"]) }
-} else { emit(["type": "error", "message": "CoreMIDI is unavailable"]) }
+    if result == noErr { reconnect() }
+    else {
+        input = 0
+        emit(["type": "usb", "connected": false, "sources": 0])
+    }
+}
+queue.async { checkUSB() }
 var capture: OpaquePointer?
 var reader: DispatchSourceRead?
 if let iface = captureInterface {
@@ -191,6 +203,8 @@ life.schedule(deadline: .now() + 1, repeating: 1)
 var lastSeratoCheck = 0.0
 life.setEventHandler {
     if getppid() != parent || parent <= 1 { exit(0) }
+    // A health report also protects against a missed device notification.
+    checkUSB()
     if !eqCheck && now() - lastSeratoCheck >= 5 {
         lastSeratoCheck = now()
         let running = NSWorkspace.shared.runningApplications.contains { app in

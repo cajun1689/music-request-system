@@ -64,6 +64,12 @@ export class LightingDJState {
   updateChannels(packet: Buffer, now: number): boolean {
     const channels = parseA9Channels(packet);
     if (!channels) return false;
+    // A pending track must be continuously audible. Silence or a missing
+    // mixer heartbeat cannot count toward the two-second confirmation.
+    for (const player of this.pending.keys()) {
+      const channel = PLAYER_CHANNELS[player];
+      if (channel && (now - this.channelsAt >= 3000 || !channels.includes(channel))) this.pending.delete(player);
+    }
     this.channels = channels; this.channelsAt = now;
     return true;
   }
@@ -75,6 +81,8 @@ export class LightingDJState {
     const onAir = mixerChannel === null ? parsed.reportedOnAir
       : now - this.channelsAt < 3000 && this.channels.includes(mixerChannel);
     const deck = { ...parsed, mixerChannel, onAir, updatedAt: now };
+    const priorDeck = this.decks.get(deck.player);
+    if (priorDeck && now - priorDeck.updatedAt >= 3000) this.pending.delete(deck.player);
     this.decks.set(deck.player, deck);
     if (!this.last.has(deck.player)) {
       this.last.set(deck.player, deck.playing && deck.onAir ? deck.identity : null);

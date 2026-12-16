@@ -16,7 +16,7 @@ interface Options {
   helperPath: string;
   onTempo: (bpm: number) => void;
   onTrack: (source: "cdj" | "serato" | "djay", description: string, key: string) => void;
-  onStatus: (s: { bpm?: number | null; tempoSource?: string | null; a9Fresh?: boolean; error?: string | null }) => void;
+  onStatus: (s: { bpm?: number | null; tempoSource?: string | null; a9Fresh?: boolean; a9USB?: boolean; error?: string | null }) => void;
   djaySelected?: () => boolean;
   legacySerato?: () => Promise<{ title: string; artist: string } | null> | { title: string; artist: string } | null;
 }
@@ -56,6 +56,15 @@ export class LightingConnectors implements MusicConnectors {
     };
     const occupied = new Map<number, number>(); let observer: number | null = null;
     let usbTempo: { bpm: number; at: number } | null = null;
+    let lastUSB = -Infinity;
+    const clearUSB = () => {
+      lastUSB = -Infinity;
+      usbTempo = null;
+      this.controls.reset();
+    };
+    // The helper reports its USB subscription every second, even with
+    // stationary knobs. Losing that input must never stop the CDJ sockets.
+    const usbReady = (now: number) => now - lastUSB < 3000;
     let capture = false, helperError: string | null = null;
     const beatPacket = (payload: Buffer) => {
       const now = performance.now();
@@ -94,13 +103,15 @@ export class LightingConnectors implements MusicConnectors {
           if (!current() || line.length > 4096) return;
           try {
             const event = JSON.parse(line);
-            if (event.type === "usb" && (event.connected === false || event.changed === true)) {
-              this.controls.reset();
-              usbTempo = null;
+            const now = performance.now();
+            if (event.type === "usb") {
+              const available = event.connected === true && event.sources === 1;
+              if (event.changed === true || !available || !usbReady(now)) clearUSB();
+              if (available) lastUSB = now;
             }
-            if (event.type === "a9" && this.options.onA9) this.controls.receive(event.messages, state.snapshot(performance.now()));
+            if (event.type === "a9" && usbReady(now) && this.options.onA9) this.controls.receive(event.messages, state.snapshot(now));
             if (event.type === "serato") this.seratoRunning = event.running === true;
-            if (event.type === "tempo" && Number.isFinite(event.bpm) && event.bpm >= 30 && event.bpm <= 300) usbTempo = { bpm: event.bpm, at: performance.now() };
+            if (event.type === "tempo" && usbReady(now) && Number.isFinite(event.bpm) && event.bpm >= 30 && event.bpm <= 300) usbTempo = { bpm: event.bpm, at: now };
             if (event.type === "packet" && typeof event.payload === "string" && privateIPv4(event.source)) beatPacket(Buffer.from(event.payload, "base64"));
             if (event.type === "error" && typeof event.message === "string") { helperError = event.message.slice(0, 300); this.options.onStatus({ error: helperError }); }
           } catch { /* ignore malformed helper output */ }
@@ -110,7 +121,7 @@ export class LightingConnectors implements MusicConnectors {
         child.on("close", () => {
           lines.close(); if (this.child === child) this.child = null;
           if (!current()) return;
-          this.controls.reset(); usbTempo = null; this.options.onStatus({ error: "A9 receiver disconnected; reconnecting" });
+          clearUSB(); this.options.onStatus({ a9USB: false, error: "A9 receiver reconnecting" });
           const retry = setTimeout(() => { this.retries.delete(retry); launch(); }, 3000); retry.unref(); this.retries.add(retry);
         });
       };
@@ -125,13 +136,14 @@ export class LightingConnectors implements MusicConnectors {
       const music = setInterval(() => {
         if (!current()) return;
         const now = performance.now(), snapshot = state.snapshot(now);
+        if (lastUSB !== -Infinity && !usbReady(now)) clearUSB();
         // Visual output can be armed after the knobs have been moved.
         // Republish the current state locally. Sender deduplicates frames.
         this.controls.refresh(snapshot, true);
         const usb = usbTempo !== null && now - usbTempo.at < 3000;
         const bpm = usb ? usbTempo!.bpm : state.tempo(now);
         const source = bpm === null ? null : usb ? "A9 USB" : "Native CDJ";
-        this.options.onStatus({ bpm, tempoSource: source, a9Fresh: snapshot.a9Fresh,
+        this.options.onStatus({ bpm, tempoSource: source, a9Fresh: snapshot.a9Fresh, a9USB: usbReady(now),
           error: bpm !== null && bpm > 225 ? "Tempo exceeds MA's 225 BPM limit" : helperError });
         if (bpm !== null) this.options.onTempo(bpm);
       }, 500);

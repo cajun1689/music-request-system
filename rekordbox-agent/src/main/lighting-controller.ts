@@ -23,7 +23,7 @@ export interface LightingStatus {
   enabled: boolean; state: "off" | "searching" | "standby" | "ready" | "migration" | "error";
   address: string | null; station: string | null; owner: string | null; timer: boolean; colors: boolean;
   opening: boolean;
-  bpm: number | null; tempoSource: string | null; a9Fresh: boolean; lastTrack: string | null; error: string | null;
+  bpm: number | null; tempoSource: string | null; a9Fresh: boolean; a9USB: boolean; lastTrack: string | null; error: string | null;
 }
 /** Only the music lease holder can drive visuals. No track identifiers leave the app. */
 export interface VisualLease {
@@ -49,7 +49,7 @@ export class LightingController {
   private interval: ReturnType<typeof setInterval> | null = null;
   private pending = new Map<string, { address: string; resolve: (r: LightingReply & { address: string }) => void; reject: (e: Error) => void; timer: ReturnType<typeof setTimeout> }>();
   private network: LightingNetwork | null = null;
-  private current: LightingStatus = { enabled: false, state: "off", address: null, station: null, owner: null, timer: false, colors: false, opening: false, bpm: null, tempoSource: null, a9Fresh: false, lastTrack: null, error: null };
+  private current: LightingStatus = { enabled: false, state: "off", address: null, station: null, owner: null, timer: false, colors: false, opening: false, bpm: null, tempoSource: null, a9Fresh: false, a9USB: false, lastTrack: null, error: null };
   private epoch = 0;
   private busy = false;
   private owned = false;
@@ -159,7 +159,7 @@ export class LightingController {
       if (epoch !== this.epoch) return;
       this.emit({ timer: reply.timer, colors: reply.colors, opening: reply.opening, owner: reply.ownerLabel, error: null });
       if (reply.owner !== this.ownerId || !["claimed", "heartbeat"].includes(reply.result)) {
-        this.owned = false; await this.stopConnectors(); this.emit({ state: "standby", error: reply.result === "busy" ? null : `MA: ${reply.result}` }); return;
+        this.owned = false; await this.stopConnectors(); this.emit({ state: "standby", a9USB: false, a9Fresh: false, tempoSource: null, bpm: null, error: reply.result === "busy" ? null : `MA: ${reply.result}` }); return;
       }
       if (!this.owned || Date.now() >= this.visualLeaseUntil) {
         this.visualGeneration++;
@@ -269,7 +269,7 @@ export class LightingController {
     if (reply.result !== "normal") throw new Error(`MA: ${reply.result}`);
     this.emit({ opening: reply.opening, timer: reply.timer, colors: reply.colors }); return this.getStatus();
   }
-  musicStatus(patch: Pick<Partial<LightingStatus>, "bpm" | "tempoSource" | "a9Fresh" | "lastTrack" | "error">): void {
+  musicStatus(patch: Pick<Partial<LightingStatus>, "bpm" | "tempoSource" | "a9Fresh" | "a9USB" | "lastTrack" | "error">): void {
     if (this.current.enabled && this.owned) {
       if (patch.bpm !== undefined) this.visualBpm = patch.bpm;
       this.emit(patch);
@@ -315,7 +315,7 @@ export class LightingController {
     ++this.epoch; if (this.interval) clearInterval(this.interval); this.interval = null;
     const release = this.owned && this.network && this.current.address
       ? this.request("release", this.current.address, this.network).catch(() => null) : Promise.resolve(null);
-    this.owned = false; this.emit({ enabled: false, state: "off", bpm: null, tempoSource: null, a9Fresh: false, error: null });
+    this.owned = false; this.emit({ enabled: false, state: "off", bpm: null, tempoSource: null, a9Fresh: false, a9USB: false, error: null });
     await this.stopConnectors(); await release; this.network = null; this.closeSocket(); return this.getStatus();
   }
   canMigrate(): boolean { return this.owned && this.current.state === "migration"; }

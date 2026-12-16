@@ -70,4 +70,13 @@ test('USB check renders both decks, clears disconnected levels and yields to Mus
   update(off);lighting({enabled:true});
   assert.equal(el('eq-panel').hidden,true);
   assert.equal(el('eq-toggle').disabled,true);
+  const ready={enabled:true,state:'ready',a9Fresh:true,a9USB:false,tempoSource:'Native CDJ'};
+  lighting(ready);
+  assert.match(el('eq-detail').textContent,/Network only.*CDJ tempo.*effects are off/);
+  lighting({...ready,tempoSource:null});
+  assert.match(el('eq-detail').textContent,/Waiting for CDJ tempo/);
+  lighting({...ready,a9Fresh:false});
+  assert.match(el('eq-detail').textContent,/Waiting for A9 on-air/);
+  lighting({...ready,a9USB:true});
+  assert.match(el('eq-detail').textContent,/USB connected/);
 });

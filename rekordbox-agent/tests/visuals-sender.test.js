@@ -294,3 +294,100 @@ test('Windows receiver decodes the Mac wire format and rejects replayed packets'
   if (result.error?.code === 'ENOENT') return t.skip('PowerShell 7 is required to test both ends');
   assert.equal(result.status, 0, result.stderr || String(result.error));
 });
+
+test('PRO DJ LINK keeps tempo and confirmed track changes through USB loss and recovery', async t => {
+  const { PassThrough } = require('node:stream');
+  const { LightingConnectors } = require('../dist/main/lighting-connectors');
+  const { LightingSeratoReader } = require('../dist/main/lighting-serato');
+  const { DjayReader } = require('../dist/main/djay-reader');
+  const f = fixture(t);
+  const ports = new Map(), ticks = new Map(), tempos = [], tracks = [];
+  const helper = Object.assign(new EventEmitter(), { stdout: new PassThrough(), exitCode: null });
+  const report = value => helper.stdout.write(JSON.stringify(value) + '\n');
+  helper.kill = () => { helper.exitCode = 0; helper.emit('exit'); helper.emit('close'); };
+  // Exercise the production parsers, polling callbacks and OSC encoder without
+  // real DJ sockets, application databases, MIDI devices or a lighting desk.
+  t.mock.method(require('node:child_process'), 'spawn', () => helper);
+  t.mock.method(LightingSeratoReader.prototype, 'poll', async () => {});
+  t.mock.method(DjayReader.prototype, 'read', () => null);
+  t.mock.method(require('node:perf_hooks').performance, 'now', () => f.clock);
+  t.mock.method(global, 'setInterval', (fn, ms) => { ticks.set(ms, fn); return {unref(){}}; });
+  let status = {};
+  const c = new LightingConnectors({
+    helperPath: process.execPath,
+    onStatus(s) { status = { ...status, ...s }; f.lease = { ...f.lease, bpm: status.bpm }; },
+    onTempo(value) { tempos.push(value); },
+    onTrack(kind, label, key) { tracks.push([kind, key]); f.lease = { ...f.lease, track: tracks.length }; },
+    onA9(value) { f.sender.onA9(value); },
+  });
+  c.bind = async port => {
+    const socket = Object.assign(new EventEmitter(), { setBroadcast(){}, close(){} });
+    ports.set(port, socket);
+    return socket;
+  };
+  t.after(() => c.stop());
+  await c.start(network);
+  f.sender.start(pc);
+  const session = f.frames[0].values[1];
+  function link(at, id, bpm) {
+    f.clock = at;
+    const send = (port, type, buf) => {
+      buf.write('Qspt1WmJOL'); buf[10] = type;
+      buf.write(type === 3 ? 'DJM-A9' : 'CDJ-3000X', 11);
+      ports.get(port).emit('message', buf, {address:'10.10.1.24'});
+    };
+    const mix = Buffer.alloc(45); mix[37] = 1; send(50001, 3, mix);
+    const deck = Buffer.alloc(212); deck[33] = deck[40] = deck[42] = 1; deck[41] = 2;
+    deck.writeUInt32BE(id, 44); deck[123] = 3; deck[137] = 64; send(50002, 10, deck);
+    const beat = Buffer.alloc(96); beat[33] = 1; beat.writeUInt32BE(1048576, 84);
+    beat.writeUInt16BE(bpm * 100, 90); send(50001, 40, beat);
+    ticks.get(500)(); f.step(at);
+    assert.equal(status.error, null);
+    assert.equal(f.frames.at(-1).values[1], session);
+  }
+  const usb = (connected, changed = true) => report({type:'usb', connected, changed, sources:connected ? 1 : 0});
+  const knobs = () => report({type:'a9',messages:[[176,9,18],[176,8,52],[176,7,90],[176,11,105]]});
+  const last = () => f.frames.at(-1).values.slice(3).map(Number);
+  const dry = [0,0,-1,-1,-1,-1,-1];
+  usb(false, false);
+  link(500, 5, 125);
+  assert.deepEqual(last(), [0,125,...dry]);
+  assert.equal(status.tempoSource,'Native CDJ');
+  assert.equal(status.a9USB, false);
+  usb(true); knobs(); report({type:'tempo',bpm:131});
+  link(1000, 5, 125);
+  assert.equal(status.tempoSource,'A9 USB');
+  assert.deepEqual(last(), [0,131,0,0,-1,18,105,52,90]);
+  usb(false);
+  // Late queued MIDI after disconnect must not revive the old track's effects.
+  knobs(); report({type:'tempo',bpm:131});
+  link(1500, 6, 126);
+  assert.equal(status.a9USB, false);
+  assert.deepEqual(last(), [0,126,...dry]);
+  assert.equal(tempos.at(-1),126);
+  link(2500, 6, 126); link(3500, 6, 126);
+  assert.deepEqual(last(), [1,126,...dry]);
+  assert.deepEqual(tracks, [['cdj','cdj:1:1:2:1:6']]);
+  usb(true); link(4000, 6, 126);
+  assert.equal(status.a9USB, true);
+  assert.deepEqual(last(), [1,126,...dry]);
+  knobs(); link(4500, 6, 126);
+  assert.equal(last().at(-1), 90);
+  usb(true, false); link(5500, 6, 126);
+  assert.equal(last().at(-1), 90);
+  // No disconnect event, just a stalled helper. Deck packets continue.
+  link(6500, 6, 127); link(7500, 6, 127);
+  assert.deepEqual(last(), [1,127,...dry]);
+  assert.equal(status.a9USB, false);
+  f.clock = 11000; ticks.get(500)(); f.step(f.clock);
+  assert.equal(status.bpm, null);
+  assert.deepEqual(last(), [1,0,...dry]);
+  assert.equal(f.sockets.length, 1);
+  assert.equal(tracks.length, 1);
+  // A LAN outage during a transition must not confirm a new song immediately.
+  link(12000, 7, 130);
+  link(18000, 7, 130);
+  assert.equal(tracks.length, 1);
+  link(20000, 7, 130);
+  assert.equal(tracks.length, 2);
+});
