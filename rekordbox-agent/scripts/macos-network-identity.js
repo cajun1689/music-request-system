@@ -48,6 +48,7 @@ async function afterPack(context) {
   const name = context.packager.appInfo.productFilename;
   const app = path.join(context.appOutDir, `${name}.app`);
   const appId = context.packager.appInfo.id;
+  require('./release-update').ensureFeed(app, appId);
   let patched = 0;
   function visit(directory) {
     for (const e of fs.readdirSync(directory, { withFileTypes: true })) {

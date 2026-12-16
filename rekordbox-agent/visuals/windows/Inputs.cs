@@ -29,11 +29,19 @@ namespace Gaslight {
         readonly Setup cfg;
         public readonly Feed MA=new Feed(), DJ=new Feed();
         public string Mode="hold";
+        // Relayed cues never modify MA state, track gates or DJ freshness.
+        public readonly Feed Relay=new Feed();
+        public string RelayDJ="", RelayMode="hold";
+        public int RelayPalette, RelayFlow;
+        public bool HasColor(long t) {
+            return cfg.PaletteRelay && DJ.Alive(t) && Relay.Alive(t)
+                && RelayDJ==DJ.Session && DJ.IP==Relay.IP;
+        }
         public int Palette, Flow, Look, Track, FX, Depth, Effect=-1, Cross=-1;
         public double BPM;
         public int[] EQ = {-1,-1,-1};
         public long LastKnown=-100000;
-        public bool ChangedTrack;
+        public bool ChangedTrack, DJBaseline, MAHold;
         public int Rejected;
         public double Level, Bass, Hit;
         public long LevelAt=-100000, BassAt=-100000, HitAt=-100000;
@@ -65,11 +73,28 @@ namespace Gaslight {
             if(raw==null || raw.Length>180) return false;
             string[] p=raw.Split('|');
             if(p.Length<3 || !ID.IsMatch(p[1])) return false;
+            if(path=="/fnm/palette") {
+                if(!cfg.PaletteRelay || p.Length!=8 || p[0]!="v1" || !ID.IsMatch(p[2]) ||
+                    !DJ.Alive(t) || DJ.IP!=ip || DJ.Session!=p[1]) return false;
+                int seq=Integer(p[3],1,int.MaxValue);
+                int palette=Integer(p[5],0,28), flow=Integer(p[6],0,16);
+                int look=Integer(p[7],0,35);
+                switch(p[4]) {
+                    case "club": if(palette==0 && flow==0) return false; break;
+                    case "opening": case "white": if(palette!=12 || flow!=0 || look!=0) return false; break;
+                    case "early": case "stop": case "hold": if(palette!=0 || flow!=0 || look!=0) return false; break;
+                    default: return false;
+                }
+                if(!Relay.Accept(ip,p[2],seq,t)) return false;
+                RelayDJ=p[1]; RelayMode=p[4]; RelayPalette=palette; RelayFlow=flow;
+                return true;
+            }
             int n=Integer(p[2],1,int.MaxValue);
             if(path=="/fnm/ma" && ip==cfg.MA && p.Length==7 && p[0]=="v1"){
                 int palette=Integer(p[4],0,28), flow=Integer(p[5],0,16), look=Integer(p[6],0,35);
                 if(!Regex.IsMatch(p[3],@"\A(opening|club|early|white|stop|hold)\z") || !MA.Accept(ip,p[1],n,t)) return false;
-                if(p[3]!="hold"){
+                MAHold=p[3]=="hold";
+                if(!MAHold){
                     LastKnown=t; Mode=p[3]; Palette=palette; Flow=flow; Look=look;
                 }
                 return true;
@@ -82,7 +107,9 @@ namespace Gaslight {
             int fx=Integer(p[5],0,1), depth=Integer(p[6],0,127), effect=Integer(p[7],-1,127);
             int low=Integer(p[8],-1,127), cross=Integer(p[9],-1,127), mid=Integer(p[10],-1,127), high=Integer(p[11],-1,127);
             if(DJ.Session==p[1] && next<Track || !DJ.Accept(ip,p[1],n,t)) return false;
-            if (DJ.First) ChangedTrack=false;
+            // A new session or a gap can arrive between two Director ticks.
+            // Retain the baseline flag even if another heartbeat follows immediately.
+            if (DJ.First) { ChangedTrack=false; DJBaseline=true; RelayDJ=""; }
             else if (next>Track) ChangedTrack=true;
             Track=next; BPM=bpm; FX=fx; Depth=depth; Effect=effect;
             EQ[0]=low; EQ[1]=mid; EQ[2]=high; Cross=cross;

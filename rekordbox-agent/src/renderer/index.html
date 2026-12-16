@@ -62,16 +62,41 @@
       background: var(--card);
       border: 1px solid var(--card-border);
       border-radius: var(--radius);
-      padding: 14px;
-      margin-bottom: 12px;
+      padding: 0 14px;
+      margin-bottom: 10px;
     }
-
+    .card[open] { padding-bottom: 14px; }
     .card-header {
       display: flex;
       align-items: center;
-      justify-content: space-between;
-      margin-bottom: 10px;
+      gap: 10px;
+      min-height: 42px;
+      margin: 0 -14px;
+      padding: 9px 14px;
+      border-radius: var(--radius);
+      cursor: pointer;
+      list-style: none;
+      scroll-margin-top: 44px;
     }
+    .card-header::-webkit-details-marker { display: none; }
+    .card-header::before {
+      content: "";
+      flex: 0 0 7px;
+      height: 7px;
+      box-sizing: border-box;
+      border-right: 1.5px solid var(--text-dim);
+      border-bottom: 1.5px solid var(--text-dim);
+      transform: translateX(-1px) rotate(-45deg);
+    }
+    details[open] > .card-header::before { transform: translateY(-2px) rotate(45deg); }
+    .card-header:hover { background: rgba(148,163,184,0.065); }
+    .card-header:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+    .card-header .card-title { margin-right: auto; }
+    .card-header:hover .card-title, .card-header:focus-visible .card-title { color: var(--text); }
+    .card-header + label, .card-header + .btn-row { margin-top: 0; }
+    .panel-count { font-size: 11px; color: var(--text-dim); font-variant-numeric: tabular-nums; }
+    .log-actions { display: flex; gap: 6px; margin-bottom: 8px; }
+    .log-actions .btn { margin: 0; padding: 4px 9px; font-size: 11px; }
 
     .card-title {
       font-size: 12px;
@@ -523,8 +548,12 @@
     .visuals-controls .btn, #eq-toggle {white-space:nowrap;margin:0;padding:7px 9px}
     .visuals-note {font-size:11px;color:var(--text-dim);margin-top:6px}
     #visuals-source {overflow-wrap:anywhere;user-select:text}
-    .eq-section {border-top:1px solid var(--input-border);padding-top:10px;margin-top:12px}
-    .eq-section .card-header {margin:0}
+    .eq-section {border-top:1px solid var(--input-border);margin-top:12px}
+    .eq-section > summary {min-height:36px;padding:8px 14px}
+    .eq-section:not([open]) {margin-bottom:-10px}
+    .eq-section .card-title {font-size:11px}
+    .eq-actions {display:flex;align-items:center;gap:10px}
+    .eq-actions .visuals-note {margin:0}
     #eq-panel table {table-layout:fixed;width:100%;border-spacing:3px;margin:8px 0 4px}
     #eq-panel th {text-align:center;color:var(--text-dim);font-size:11px;font-weight:500}
     #eq-panel th:first-child {text-align:left}
@@ -538,8 +567,11 @@
 
   <div class="content">
 
-    <section class="card" id="lighting-card" aria-label="Club lighting">
-      <div class="card-header"><span class="card-title">Club Lighting</span><span id="lighting-state" class="status-badge idle">Off</span></div>
+    <details class="card" id="lighting-card" open>
+      <summary class="card-header">
+        <span class="card-title">Club Lighting</span>
+        <span id="lighting-state" class="status-badge idle">Off</span>
+      </summary>
       <div class="toggle-row"><div><div class="label-text">Music connectors</div><div class="sub-text">djay Pro, Serato / DVS and native CDJs</div></div>
         <label style="margin:0"><input id="lighting-enabled" type="checkbox" aria-label="Enable lighting connectors" style="width:20px;height:20px;accent-color:var(--accent)"></label></div>
       <div id="lighting-detail" style="font-size:11px;color:var(--text-dim);margin:6px 0;white-space:pre-line">Off. No lighting connectors running.</div>
@@ -550,20 +582,23 @@
       <p style="font-size:11px;color:var(--text-dim);margin:6px 0">Stop Show: all lights down, automation off. White Only: steady white, movement and pulses off. Start Club Night resumes the club show.</p>
       <button class="btn secondary" id="lighting-normal" style="display:none">End Opening Now</button>
       <button class="btn secondary" id="lighting-migrate" style="display:none">Use Bridge connectors</button>
-      <details style="margin-top:10px;font-size:11px;color:var(--text-dim)"><summary>Connection and saved levels</summary>
+      <details id="lighting-settings" style="margin-top:10px;font-size:11px;color:var(--text-dim)"><summary>Connection and saved levels</summary>
+        <label for="booth-adapter">Booth adapter on this Mac</label>
+        <select id="booth-adapter" disabled><option value="">Automatic</option></select>
+        <p style="margin-top:6px">Turn off Music connectors to choose an adapter. Bridge remembers its MAC address and checks its current IP when connecting. If the IP changes, update the Windows receiver allowlist.</p>
         <label for="lighting-address">MA address (optional)</label><input id="lighting-address" type="text" placeholder="Find automatically" maxlength="15">
         <p style="margin-top:8px">Stage 70% · Dance 80% · Garage 65% · PARs 55% · Bar 60% · Strobes 50%.</p>
         <p style="margin-top:6px">Start Club Night restores these levels after a 30-second movers-only white opening: phased pulses and wide, slow movement. Normal colors and automation then begin. Requires the booth's DJ Bridge plugin.</p>
       </details>
       <p style="font-size:10px;color:var(--text-muted);margin-top:10px">Closing this window keeps Bridge in the menu bar. Lighting Off or Quit stops its connectors. The MA keeps running its show.</p>
       <div id="lighting-error" class="error-banner" style="display:none" role="alert"></div>
-    </section>
+    </details>
 
-    <section class="card" id="visuals-card" aria-label="Club visuals">
-      <div class="card-header">
+    <details class="card" id="visuals-card" open>
+      <summary class="card-header">
         <span class="card-title">Club visuals</span>
         <span id="visuals-state" class="status-badge idle">Off</span>
-      </div>
+      </summary>
       <label for="visuals-address">Windows PC · Wired IPv4</label>
       <div class="visuals-controls">
         <input id="visuals-address" type="text" style="min-width:0" placeholder="Enter booth IP" maxlength="15" autocomplete="off" spellcheck="false">
@@ -572,14 +607,21 @@
       </div>
       <p id="visuals-source" class="visuals-note" hidden></p>
       <p id="visuals-detail" role="status" style="font-size:11px;color:var(--text-dim);margin-top:8px"></p>
+      <div id="soundcheck" hidden>
+        <button id="test-scene" class="btn secondary" type="button" disabled>Test one scene…</button>
+        <p id="scene-result" class="visuals-note" role="status"></p>
+      </div>
       <div id="visuals-eq" style="display:none;margin-top:7px;font-size:12px;font-variant-numeric:tabular-nums" title="On-air A9 MIDI values from 0 to 127. Both decks are blended when audible. A dash means unknown."></div>
       <div id="visuals-error" class="error-banner" style="display:none" role="alert"></div>
-      <div class="eq-section">
-        <div class="card-header">
+      <details class="eq-section" id="eq-section">
+        <summary class="card-header">
           <span class="card-title">DJM-A9 · Optional USB</span>
+          <span class="panel-count" id="eq-status"></span>
+        </summary>
+        <div class="eq-actions">
           <button id="eq-toggle" class="btn secondary" type="button" disabled>Check EQ</button>
+          <p id="eq-detail" class="visuals-note" role="status">Test both channels with the faders down.</p>
         </div>
-        <p id="eq-detail" class="visuals-note" role="status">Test both channels with the faders down.</p>
         <div id="eq-panel" hidden>
           <table aria-label="Raw DJM-A9 USB controls">
             <thead><tr><th scope="col">Channel</th><th scope="col">Low</th><th scope="col">Mid</th><th scope="col">High</th></tr></thead>
@@ -590,18 +632,18 @@
           </table>
           <p class="visuals-note" id="eq-count"></p>
         </div>
-      </div>
-    </section>
+      </details>
+    </details>
 
     <!-- Status Card -->
-    <div class="card">
-      <div class="card-header">
+    <details class="card" id="status-card">
+      <summary class="card-header">
         <span class="card-title">Status</span>
         <span class="status-badge idle" id="status-badge">
           <span class="dot yellow" id="dot"></span>
           <span id="conn-label">Idle</span>
         </span>
-      </div>
+      </summary>
 
       <div class="info-grid">
         <span class="label">Mode</span>
@@ -653,23 +695,23 @@
         <button class="btn" id="btn-test-conn" style="background:var(--green); color:#064e3b;">Test Connection</button>
       </div>
       <div id="conn-result-box" style="display:none; margin-top:8px; padding:8px 10px; border-radius:6px; font-size:12px; font-weight:600;"></div>
-    </div>
+    </details>
 
     <!-- Shoutouts Card -->
-    <div class="card" id="shoutouts-card" style="display:none; border-color: rgba(139,92,246,0.3);">
-      <div class="card-header">
+    <details class="card" id="shoutouts-card" style="display:none; border-color: rgba(139,92,246,0.3);">
+      <summary class="card-header">
         <span class="card-title" style="color:#c4b5fd;">Shoutouts</span>
-        <span style="font-size:10px; color:rgba(139,92,246,0.6);" id="shoutouts-count"></span>
-      </div>
+        <span class="panel-count" id="shoutouts-count"></span>
+      </summary>
       <div id="shoutouts-list" class="request-list"></div>
-    </div>
+    </details>
 
     <!-- Requests Card -->
-    <div class="card" id="requests-card">
-      <div class="card-header">
+    <details class="card" id="requests-card" open>
+      <summary class="card-header">
         <span class="card-title">Requests</span>
-        <span style="font-size:10px; color:var(--text-muted);" id="requests-count"></span>
-      </div>
+        <span class="panel-count" id="requests-count"></span>
+      </summary>
       <div class="tab-bar">
         <button class="active" id="tab-pending" data-tab="pending">Pending (0)</button>
         <button id="tab-approved" data-tab="approved">Approved (0)</button>
@@ -680,23 +722,23 @@
       <div class="btn-row">
         <button class="btn secondary" id="btn-refresh-requests" style="font-size:11px; padding:5px 10px;">Refresh</button>
       </div>
-    </div>
+    </details>
 
     <!-- Genre Votes Card -->
-    <div class="card" id="genre-votes-card">
-      <div class="card-header">
+    <details class="card" id="genre-votes-card" open>
+      <summary class="card-header">
         <span class="card-title">Genre Votes</span>
-        <span style="font-size:10px; color:var(--text-muted);" id="genre-total"></span>
-      </div>
+        <span class="panel-count" id="genre-total"></span>
+      </summary>
       <div id="genre-bars" style="display:flex; flex-direction:column; gap:6px;"></div>
-    </div>
+    </details>
 
     <!-- Fire Sale Card -->
-    <div class="card" id="fire-sale-card">
-      <div class="card-header">
+    <details class="card" id="fire-sale-card">
+      <summary class="card-header">
         <span class="card-title">Fire Sale</span>
         <span class="fire-sale-badge" id="fire-sale-status">Off</span>
-      </div>
+      </summary>
       <p style="font-size:11px; color:var(--text-muted); margin-bottom:8px;">
         Replaces the ticker with the fire sale message until the next song match.
       </p>
@@ -704,14 +746,14 @@
         <button class="btn-fire-sale-on" id="btn-fire-sale-on">Activate</button>
         <button class="btn-fire-sale-off" id="btn-fire-sale-off">Turn Off</button>
       </div>
-    </div>
+    </details>
 
     <!-- Device Pairing Card -->
-    <div class="card" id="device-pairing-card" style="border-color:rgba(59,130,246,0.4);">
-      <div class="card-header">
+    <details class="card" id="device-pairing-card" style="border-color:rgba(59,130,246,0.4);">
+      <summary class="card-header">
         <span class="card-title">Device Pairing</span>
         <span class="status-badge idle" id="pairing-badge">Not paired</span>
-      </div>
+      </summary>
 
       <div id="pairing-form">
         <p style="font-size:11px; color:var(--text-muted); margin-bottom:8px;">
@@ -744,13 +786,13 @@
           <button class="btn secondary" id="btn-clear-pairing">Clear Pairing</button>
         </div>
       </div>
-    </div>
+    </details>
 
     <!-- Configuration Card -->
-    <div class="card">
-      <div class="card-header">
+    <details class="card" id="configuration-card">
+      <summary class="card-header">
         <span class="card-title">Configuration</span>
-      </div>
+      </summary>
 
       <label>API Base URL</label>
       <input type="text" id="cfg-api-url" placeholder="https://zjjnyyeo8c.execute-api.us-east-1.amazonaws.com/prod" />
@@ -841,13 +883,13 @@
           <span class="slider"></span>
         </label>
       </div>
-    </div>
+    </details>
 
     <!-- Manual Push Card -->
-    <div class="card">
-      <div class="card-header">
+    <details class="card" id="manual-push-card">
+      <summary class="card-header">
         <span class="card-title">Manual Push</span>
-      </div>
+      </summary>
       <p style="font-size:11px; color:var(--text-muted); margin-bottom:6px;">
         Use when auto-polling isn't available. Type a track to push directly.
       </p>
@@ -859,13 +901,13 @@
         <button class="btn" id="btn-manual-push">Push Track</button>
       </div>
       <div id="manual-error" class="error-banner" style="display:none;"></div>
-    </div>
+    </details>
 
     <!-- Library Sync Card -->
-    <div class="card">
-      <div class="card-header">
+    <details class="card" id="library-sync-card">
+      <summary class="card-header">
         <span class="card-title">Library Sync</span>
-      </div>
+      </summary>
       <p style="font-size:11px; color:var(--text-muted); margin-bottom:6px;">
         Upload your Rekordbox &amp; Serato music library so the system can show which audience requests you actually have.
       </p>
@@ -874,17 +916,17 @@
       </div>
       <div id="lib-sync-status" style="margin-top:8px; font-size:11px; color:var(--text-dim); display:none;"></div>
       <div id="lib-sync-error" class="error-banner" style="display:none;"></div>
-    </div>
+    </details>
 
     <!-- Update Card -->
-    <div class="card" id="update-card" style="border-color: var(--accent);">
-      <div class="card-header">
+    <details class="card" id="update-card" style="border-color: var(--accent);">
+      <summary class="card-header">
         <span class="card-title">Update</span>
         <span class="status-badge connected" id="update-badge" style="display:none;">
           <span class="dot green"></span>
           <span id="update-badge-label">Ready</span>
         </span>
-      </div>
+      </summary>
       <p style="font-size:12px; color:var(--text);" id="update-message">Click below to check for a newer version.</p>
       <div id="update-progress-row" style="display:none; margin-top:8px;">
         <div style="background:var(--input-bg); border-radius:4px; height:6px; overflow:hidden;">
@@ -896,23 +938,23 @@
         <button class="btn" id="btn-install-update" style="display:none;">Restart &amp; Update</button>
         <button class="btn secondary" id="btn-check-update">Check for Updates</button>
       </div>
-    </div>
+    </details>
 
     <!-- Activity Log Card -->
-    <div class="card">
-      <div class="card-header">
+    <details class="card" id="activity-log-card">
+      <summary class="card-header">
         <span class="card-title">Activity Log</span>
-        <div style="display:flex; gap:6px; align-items:center;">
-          <span style="font-size:10px; color:var(--text-muted);" id="log-count"></span>
-          <button class="btn secondary" id="btn-copy-log" style="margin:0; padding:3px 8px; font-size:10px;">Copy</button>
-          <button class="btn secondary" id="btn-clear-log" style="margin:0; padding:3px 8px; font-size:10px;">Clear</button>
-          <button class="btn secondary" id="btn-open-logs" style="margin:0; padding:3px 8px; font-size:10px;">Open File</button>
-        </div>
+        <span class="panel-count" id="log-count"></span>
+      </summary>
+      <div class="log-actions">
+        <button class="btn secondary" id="btn-copy-log">Copy</button>
+        <button class="btn secondary" id="btn-clear-log">Clear</button>
+        <button class="btn secondary" id="btn-open-logs">Open File</button>
       </div>
       <div id="activity-log" style="max-height:200px; overflow-y:auto; font-size:11px; font-family:'SF Mono',Menlo,monospace; background:var(--input-bg); border-radius:6px; padding:8px; color:var(--text-dim); line-height:1.6;">
         <div style="color:var(--text-muted);">Initializing…</div>
       </div>
-    </div>
+    </details>
 
     <div class="footer">
       <span id="version-label">v1.0.0</span> &middot;
@@ -940,7 +982,7 @@
       entry.textContent = time + "  " + message;
       if (logEntries === 0) logEl.innerHTML = "";
       logEl.appendChild(entry);
-      logEl.scrollTop = logEl.scrollHeight;
+      if (el("activity-log-card").open) logEl.scrollTop = logEl.scrollHeight;
       logEntries++;
       el("log-count").textContent = logEntries + " entries";
     }
@@ -1766,6 +1808,13 @@
         }
       });
     }
+
+    el("activity-log-card").addEventListener("toggle", function () {
+      if (this.open) {
+        const logEl = el("activity-log");
+        logEl.scrollTop = logEl.scrollHeight;
+      }
+    });
 
     el("btn-copy-log").addEventListener("click", () => {
       const logEl = el("activity-log");

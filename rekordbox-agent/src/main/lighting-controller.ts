@@ -2,7 +2,7 @@ import * as dgram from "dgram";
 import * as os from "os";
 import { randomBytes } from "crypto";
 import { performance } from "perf_hooks";
-import { LightingReply, LightingOperation, LIGHTING_REPLY_PORT, LIGHTING_COMMAND_PORT, lightingCommand, oscCommand, parseLightingReply, privateIPv4 } from "./lighting-protocol";
+import { LightingReply, LightingOperation, LIGHTING_REPLY_PORT, LIGHTING_COMMAND_PORT, lightingCommand, oscCommand, parseLightingReply, parseMAPalette, privateIPv4 } from "./lighting-protocol";
 
 export interface LightingNetwork { name: string; address: string; broadcast: string; netmask: string; mac: string }
 function sameSubnet(address: string, network: LightingNetwork): boolean {
@@ -23,7 +23,7 @@ export interface LightingStatus {
   enabled: boolean; state: "off" | "searching" | "standby" | "ready" | "migration" | "error";
   address: string | null; station: string | null; owner: string | null; timer: boolean; colors: boolean;
   opening: boolean;
-  bpm: number | null; tempoSource: string | null; a9Fresh: boolean; a9USB: boolean; lastTrack: string | null; error: string | null;
+  bpm: number | null; tempoSource: string | null; a9Fresh: boolean; a9USB: boolean; a9NetworkEQ: boolean; lastTrack: string | null; error: string | null;
 }
 /** Only the music lease holder can drive visuals. No track identifiers leave the app. */
 export interface VisualLease {
@@ -34,6 +34,7 @@ export interface MusicConnectors { start(network: LightingNetwork): Promise<void
 export interface LightingControllerOptions {
   connectors: MusicConnectors;
   onStatus: (status: LightingStatus) => void;
+  onPalette?: (source: string, report: string) => void;
   networkInterfaces?: () => LightingNetwork[];
   legacyNeedsMigration?: () => boolean;
   label?: string;
@@ -49,7 +50,7 @@ export class LightingController {
   private interval: ReturnType<typeof setInterval> | null = null;
   private pending = new Map<string, { address: string; resolve: (r: LightingReply & { address: string }) => void; reject: (e: Error) => void; timer: ReturnType<typeof setTimeout> }>();
   private network: LightingNetwork | null = null;
-  private current: LightingStatus = { enabled: false, state: "off", address: null, station: null, owner: null, timer: false, colors: false, opening: false, bpm: null, tempoSource: null, a9Fresh: false, a9USB: false, lastTrack: null, error: null };
+  private current: LightingStatus = { enabled: false, state: "off", address: null, station: null, owner: null, timer: false, colors: false, opening: false, bpm: null, tempoSource: null, a9Fresh: false, a9USB: false, a9NetworkEQ: false, lastTrack: null, error: null };
   private epoch = 0;
   private busy = false;
   private owned = false;
@@ -78,8 +79,16 @@ export class LightingController {
     const socket = (this.options.socketFactory ?? (() => dgram.createSocket("udp4")))();
     this.socket = socket;
     socket.on("message", (data, info) => {
-      if (!privateIPv4(info.address)) return;
-      const reply = parseLightingReply(data); if (!reply) return;
+      if (this.socket !== socket || !privateIPv4(info.address)) return;
+      const reply = parseLightingReply(data);
+      if (!reply) {
+        if (!this.options.onPalette || this.getVisualLease()?.consoleAddress !== info.address) return;
+        const report = parseMAPalette(data);
+        if (report) {
+          try { this.options.onPalette(info.address, report); } catch { /* Visuals cannot interrupt lighting. */ }
+        }
+        return;
+      }
       const wait = this.pending.get(reply.nonce); if (!wait || (wait.address !== "*" && wait.address !== info.address)) return;
       this.pending.delete(reply.nonce); clearTimeout(wait.timer); wait.resolve({ ...reply, address: info.address });
     });
@@ -111,7 +120,10 @@ export class LightingController {
     try {
       await this.discover(manualAddress, epoch);
       return this.getStatus();
-    } finally { if (!this.current.enabled && epoch === this.epoch) this.closeSocket(); }
+    } finally {
+      // A disconnected Find MA may be followed by a different adapter selection.
+      if (!this.current.enabled && epoch === this.epoch) { this.network = null; this.closeSocket(); }
+    }
   }
   private async discover(manualAddress: string, epoch: number): Promise<boolean> {
     const networks = this.networks(); if (!networks.length) throw new Error("Connect this Mac to the DJ network");
@@ -159,7 +171,7 @@ export class LightingController {
       if (epoch !== this.epoch) return;
       this.emit({ timer: reply.timer, colors: reply.colors, opening: reply.opening, owner: reply.ownerLabel, error: null });
       if (reply.owner !== this.ownerId || !["claimed", "heartbeat"].includes(reply.result)) {
-        this.owned = false; await this.stopConnectors(); this.emit({ state: "standby", a9USB: false, a9Fresh: false, tempoSource: null, bpm: null, error: reply.result === "busy" ? null : `MA: ${reply.result}` }); return;
+        this.owned = false; await this.stopConnectors(); this.emit({ state: "standby", a9USB: false, a9NetworkEQ: false, a9Fresh: false, tempoSource: null, bpm: null, error: reply.result === "busy" ? null : `MA: ${reply.result}` }); return;
       }
       if (!this.owned || Date.now() >= this.visualLeaseUntil) {
         this.visualGeneration++;
@@ -180,7 +192,7 @@ export class LightingController {
     } catch (error) {
       if (epoch === this.epoch) {
         this.owned = false; await this.stopConnectors(); this.network = null;
-        this.emit({ state: "searching", error: String((error as Error).message), bpm: null, tempoSource: null, a9Fresh: false });
+        this.emit({ state: "searching", error: String((error as Error).message), bpm: null, tempoSource: null, a9Fresh: false, a9USB: false, a9NetworkEQ: false });
       }
     } finally { this.busy = false; }
   }
@@ -269,7 +281,7 @@ export class LightingController {
     if (reply.result !== "normal") throw new Error(`MA: ${reply.result}`);
     this.emit({ opening: reply.opening, timer: reply.timer, colors: reply.colors }); return this.getStatus();
   }
-  musicStatus(patch: Pick<Partial<LightingStatus>, "bpm" | "tempoSource" | "a9Fresh" | "a9USB" | "lastTrack" | "error">): void {
+  musicStatus(patch: Pick<Partial<LightingStatus>, "bpm" | "tempoSource" | "a9Fresh" | "a9USB" | "a9NetworkEQ" | "lastTrack" | "error">): void {
     if (this.current.enabled && this.owned) {
       if (patch.bpm !== undefined) this.visualBpm = patch.bpm;
       this.emit(patch);
@@ -315,9 +327,10 @@ export class LightingController {
     ++this.epoch; if (this.interval) clearInterval(this.interval); this.interval = null;
     const release = this.owned && this.network && this.current.address
       ? this.request("release", this.current.address, this.network).catch(() => null) : Promise.resolve(null);
-    this.owned = false; this.emit({ enabled: false, state: "off", bpm: null, tempoSource: null, a9Fresh: false, a9USB: false, error: null });
+    this.owned = false; this.emit({ enabled: false, state: "off", bpm: null, tempoSource: null, a9Fresh: false, a9USB: false, a9NetworkEQ: false, error: null });
     await this.stopConnectors(); await release; this.network = null; this.closeSocket(); return this.getStatus();
   }
+  canChangeAdapter(): boolean { return !this.current.enabled && !this.utilityBusy && !this.socket; }
   canMigrate(): boolean { return this.owned && this.current.state === "migration"; }
   remoteUrl(): string {
     if (!this.current.address || !privateIPv4(this.current.address)) throw new Error("Find the booth MA first");

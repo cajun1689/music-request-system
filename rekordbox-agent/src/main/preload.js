@@ -11,6 +11,7 @@ try {
       ipcRenderer.on("eq-check-status", handler);
       return function () { ipcRenderer.removeListener("eq-check-status", handler); };
     },
+    checkVisualScene: function () { return ipcRenderer.invoke("visuals-soundcheck"); },
     saveVisualsAddress: function (address) { return ipcRenderer.invoke("visuals-save", address); },
     getVisualsStatus: function () { return ipcRenderer.invoke("visuals-status"); },
     startVisuals: function (address) { return ipcRenderer.invoke("visuals-start", address); },
@@ -20,6 +21,8 @@ try {
       ipcRenderer.on("visuals-status", handler);
       return function () { ipcRenderer.removeListener("visuals-status", handler); };
     },
+    getBoothAdapters: function () { return ipcRenderer.invoke("booth-adapters"); },
+    saveBoothAdapter: function (value) { return ipcRenderer.invoke("booth-adapter-save", value); },
     getLightingStatus: function () { return ipcRenderer.invoke("lighting-status"); },
     setLightingEnabled: function (enabled) { return ipcRenderer.invoke("lighting-enable", enabled); },
     findLighting: function (address) { return ipcRenderer.invoke("lighting-find", address || ""); },

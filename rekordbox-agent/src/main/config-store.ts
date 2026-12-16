@@ -8,6 +8,7 @@ export type DJSoftwareType = "rekordbox" | "serato" | "djay" | "showkontrol" | "
 
 export interface ConfigSchema {
   visualsAddress?: string;
+  boothAdapterMac?: string;
   lightingEnabled: boolean;
   lightingLegacyMigrated: boolean;
   apiBaseUrl: string;
@@ -158,6 +159,16 @@ export function setConfig(partial: Partial<ConfigSchema>): void {
       store.set(key as keyof ConfigSchema, value);
     }
   }
+}
+
+// Keep the local adapter out of the general settings and cloud pairing data.
+export function getBoothAdapter(): string {
+  const value = store.get("boothAdapterMac");
+  return value === undefined ? "" : typeof value === "string" ? value : "unavailable";
+}
+
+export function saveBoothAdapter(mac: string): void {
+  store.set("boothAdapterMac", mac);
 }
 
 // Read the booth preference without loading credentials. Only a separate

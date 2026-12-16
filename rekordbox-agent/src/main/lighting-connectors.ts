@@ -9,6 +9,7 @@ import { privateIPv4 } from "./lighting-protocol";
 import { DjayReader, DjayOnAir, djayRunning } from "./djay-reader";
 import { LightingSeratoReader } from "./lighting-serato";
 import { A9Controls, A9Input } from "./a9-controls";
+import { A9NetworkEQ } from "./a9-network";
 export type { A9Controls } from "./a9-controls";
 
 interface Options {
@@ -16,7 +17,7 @@ interface Options {
   helperPath: string;
   onTempo: (bpm: number) => void;
   onTrack: (source: "cdj" | "serato" | "djay", description: string, key: string) => void;
-  onStatus: (s: { bpm?: number | null; tempoSource?: string | null; a9Fresh?: boolean; a9USB?: boolean; error?: string | null }) => void;
+  onStatus: (s: { bpm?: number | null; tempoSource?: string | null; a9Fresh?: boolean; a9USB?: boolean; a9NetworkEQ?: boolean; error?: string | null }) => void;
   djaySelected?: () => boolean;
   legacySerato?: () => Promise<{ title: string; artist: string } | null> | { title: string; artist: string } | null;
 }
@@ -56,19 +57,31 @@ export class LightingConnectors implements MusicConnectors {
     };
     const occupied = new Map<number, number>(); let observer: number | null = null;
     let usbTempo: { bpm: number; at: number } | null = null;
+    const networkEQ = new A9NetworkEQ(network, this.controls);
     let lastUSB = -Infinity;
     const clearUSB = () => {
       lastUSB = -Infinity;
       usbTempo = null;
+      networkEQ.clear();
       this.controls.reset();
     };
     // The helper reports its USB subscription every second, even with
     // stationary knobs. Losing that input must never stop the CDJ sockets.
     const usbReady = (now: number) => now - lastUSB < 3000;
     let capture = false, helperError: string | null = null;
-    const beatPacket = (payload: Buffer) => {
+    const mixerPacket = (payload: Buffer, ip: string, now: number) => {
+      // No buffered Ethernet data while USB owns the controls. A handoff
+      // must be followed by a new pair of network frames.
+      if (lastUSB === -Infinity && this.options.onA9) networkEQ.receive(payload, ip, now, state.snapshot(now));
+    };
+    const beatPacket = (payload: Buffer, ip: string) => {
       const now = performance.now();
-      if (state.updateChannels(payload, now) && this.options.onA9) this.controls.refresh(state.snapshot(now));
+      if (payload[10] === 0x39) return mixerPacket(payload, ip, now);
+      if (state.updateChannels(payload, now) && this.options.onA9) {
+        networkEQ.onAir(ip, now, payload);
+        networkEQ.fresh(now);
+        this.controls.refresh(state.snapshot(now));
+      }
       state.updateBeat(payload, now);
     };
     try {
@@ -85,12 +98,13 @@ export class LightingConnectors implements MusicConnectors {
       });
       updates.on("message", (p, info) => {
         if (!current() || !privateIPv4(info.address) || info.address === network.address) return;
+        if (p[10] === 0x39) return mixerPacket(p, info.address, performance.now());
         const deck = state.updateDeck(p, performance.now());
         if (deck) this.options.onTrack("cdj", `CDJ ${deck.player} → A9 channel ${deck.mixerChannel}`, `cdj:${deck.player}:${deck.identity}`);
       });
       try {
         const beats = await this.bind(50001);
-        beats.on("message", (p, info) => { if (current() && privateIPv4(info.address)) beatPacket(p); });
+        beats.on("message", (p, info) => { if (current() && privateIPv4(info.address)) beatPacket(p, info.address); });
       } catch (e: any) { if (e.code !== "EADDRINUSE") throw e; capture = true; }
       if (!current()) { await this.stop(); return; }
       const launch = () => {
@@ -106,14 +120,20 @@ export class LightingConnectors implements MusicConnectors {
             const now = performance.now();
             if (event.type === "usb") {
               const available = event.connected === true && event.sources === 1;
-              if (event.changed === true || !available || !usbReady(now)) clearUSB();
+              // Repeated "no USB" health reports must not erase a valid LAN stream.
+              if (available ? event.changed === true || !usbReady(now) : lastUSB !== -Infinity) clearUSB();
               if (available) lastUSB = now;
             }
             if (event.type === "a9" && usbReady(now) && this.options.onA9) this.controls.receive(event.messages, state.snapshot(now));
             if (event.type === "serato") this.seratoRunning = event.running === true;
             if (event.type === "tempo" && usbReady(now) && Number.isFinite(event.bpm) && event.bpm >= 30 && event.bpm <= 300) usbTempo = { bpm: event.bpm, at: now };
-            if (event.type === "packet" && typeof event.payload === "string" && privateIPv4(event.source)) beatPacket(Buffer.from(event.payload, "base64"));
-            if (event.type === "error" && typeof event.message === "string") { helperError = event.message.slice(0, 300); this.options.onStatus({ error: helperError }); }
+            if (event.type === "packet" && typeof event.payload === "string" && privateIPv4(event.source)) beatPacket(Buffer.from(event.payload, "base64"), event.source);
+            if (event.type === "error" && typeof event.message === "string") {
+              helperError = capture && event.message.startsWith("DJ beat port is busy and packet capture is unavailable")
+                ? "UDP 50001 is busy and capture is unavailable. CDJ beats and A9 on-air data are blocked. When safe, free the port by turning off AnyDesk local discovery or closing the app using it. Then switch Music connectors off and back on."
+                : event.message.slice(0, 300);
+              this.options.onStatus({ error: helperError });
+            }
           } catch { /* ignore malformed helper output */ }
         });
         child.stderr?.on("data", () => {});
@@ -121,7 +141,7 @@ export class LightingConnectors implements MusicConnectors {
         child.on("close", () => {
           lines.close(); if (this.child === child) this.child = null;
           if (!current()) return;
-          clearUSB(); this.options.onStatus({ a9USB: false, error: "A9 receiver reconnecting" });
+          clearUSB(); this.options.onStatus({ a9USB: false, a9NetworkEQ: false, error: "A9 receiver reconnecting" });
           const retry = setTimeout(() => { this.retries.delete(retry); launch(); }, 3000); retry.unref(); this.retries.add(retry);
         });
       };
@@ -137,14 +157,15 @@ export class LightingConnectors implements MusicConnectors {
         if (!current()) return;
         const now = performance.now(), snapshot = state.snapshot(now);
         if (lastUSB !== -Infinity && !usbReady(now)) clearUSB();
+        const a9NetworkEQ = networkEQ.fresh(now);
         // Visual output can be armed after the knobs have been moved.
         // Republish the current state locally. Sender deduplicates frames.
         this.controls.refresh(snapshot, true);
         const usb = usbTempo !== null && now - usbTempo.at < 3000;
         const bpm = usb ? usbTempo!.bpm : state.tempo(now);
         const source = bpm === null ? null : usb ? "A9 USB" : "Native CDJ";
-        this.options.onStatus({ bpm, tempoSource: source, a9Fresh: snapshot.a9Fresh, a9USB: usbReady(now),
-          error: bpm !== null && bpm > 225 ? "Tempo exceeds MA's 225 BPM limit" : helperError });
+        this.options.onStatus({ bpm, tempoSource: source, a9Fresh: snapshot.a9Fresh, a9USB: usbReady(now), a9NetworkEQ,
+          error: helperError ?? (bpm !== null && bpm > 225 ? "Tempo exceeds MA's 225 BPM limit" : null) });
         if (bpm !== null) this.options.onTempo(bpm);
       }, 500);
       const history = setInterval(() => {

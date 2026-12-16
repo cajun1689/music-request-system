@@ -43,6 +43,41 @@ test('A9 channel mapping corrects both misleading CDJ on-air flags and waits for
  assert.equal(s.updateDeck(status(2,21,72),5200),null);
  assert.equal(parseCDJStatus(status(2,22,72,7)).playing,false);
 });
+test('brief unknown CDJ identities never retrigger steady playback on either deck',()=>{
+ const s=new LightingDJState();
+ for(let t=0;t<300000;t+=100) {
+  s.updateChannels(channels(2,3),t);
+  for(const player of [1,2]) {
+   const packet=status(player,100+player);
+   if(t%10000===5000 && player===1+Math.floor(t/10000)%2) {
+    if(player===1) packet.writeUInt32BE(0,44);
+    else { packet[41]=19; packet[42]=8; } // Unknown slot/type during CDJ-3000X playback.
+   }
+   assert.equal(s.updateDeck(packet,t),null);
+  }
+ }
+});
+test('missing CDJ identity cancels pending confirmation without losing the last audible track',()=>{
+ const s=new LightingDJState();
+ function play(t,packet,air=true) {
+  s.updateChannels(air?channels(2):channels(),t);
+  return s.updateDeck(packet,t);
+ }
+ assert.equal(play(0,status(1,10)),null);
+ assert.equal(play(100,status(1,11)),null);
+ assert.equal(play(1900,status(1,0)),null);
+ assert.equal(play(2100,status(1,11)),null);
+ assert.equal(play(4099,status(1,11)),null);
+ assert.equal(play(4100,status(1,11)).identity,'1:2:1:11');
+ assert.equal(play(4200,status(1,0,0,5),false),null);
+ assert.equal(play(4300,status(1,11)),null);
+ assert.equal(play(6300,status(1,11)),null);
+ const empty=status(1,0,0,0); empty.fill(0,40,43);
+ assert.equal(play(6400,empty,false),null);
+ assert.equal(play(6500,status(1,11),false),null);
+ assert.equal(play(8600,status(1,11)),null);
+ assert.equal(play(10600,status(1,11)).identity,'1:2:1:11');
+});
 test('muted startup is armed; stale A9 blocks events and tempo follows the audible deck',()=>{
  const s=new LightingDJState();s.updateChannels(channels(3),0);s.updateDeck(status(1,10),0);
  s.updateChannels(channels(2),100);s.updateDeck(status(1,10),100);

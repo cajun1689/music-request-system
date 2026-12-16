@@ -10,3 +10,5 @@ function visit(dir){for(const e of fs.readdirSync(dir,{withFileTypes:true})){
  }
 }}
 visit(path.join(root,'Contents'));if(!count)throw new Error('No app identities found');console.log('Verified stable app-specific network identities in '+count+' executable slices');
+require('./release-update').verifyFeed(root);
+console.log('Verified the public DJ Bridge updater configuration in the signed app');

@@ -7,9 +7,9 @@ const { LightingController } = require('../dist/main/lighting-controller');
 const { decodeOSCString } = require('../dist/main/lighting-protocol');
 const { encodeVisualDJ, validVisualAddress, VisualsSender } = require('../dist/main/visuals-sender');
 
-const network = { name: 'en0', address: '10.61.1.72', broadcast: '10.61.1.255', netmask: '255.255.255.0' };
-const lease = { network, consoleAddress: '10.61.1.241', generation: 1, track: 0, bpm: null };
-const pc = '10.61.1.99';
+const network = { name: 'en0', address: '10.10.1.72', broadcast: '10.10.1.255', netmask: '255.255.255.0' };
+const lease = { network, consoleAddress: '10.10.1.241', generation: 1, track: 0, bpm: null };
+const pc = '10.10.1.99';
 const knobs = { fx: 1, depth: 85, effect: 42, low: 25, cross: 63, mid: 64, high: 88 };
 
 test('the OSC v2 wire contract exposes EQ and anonymous counters only', () => {
@@ -29,13 +29,13 @@ test('the OSC v2 wire contract exposes EQ and anonymous counters only', () => {
 
 test('only a distinct private unicast destination on the selected subnet is allowed', () => {
   assert.ok(validVisualAddress(pc, lease));
-  for (const address of [network.address, network.broadcast, lease.consoleAddress, '10.61.1.0',
-    '10.61.2.5', '192.168.5.1', '127.0.0.1', '8.8.8.8', '224.1.2.3', '0.0.0.0', '10.61.1.2:9160', 'localhost']) {
+  for (const address of [network.address, network.broadcast, lease.consoleAddress, '10.10.1.0',
+    '10.10.2.5', '192.168.5.1', '127.0.0.1', '8.8.8.8', '224.1.2.3', '0.0.0.0', '10.10.1.2:9160', 'localhost']) {
     assert.equal(validVisualAddress(address, lease), false, address);
   }
-  const small = { ...lease, network: { ...network, netmask: '255.255.255.192' }, consoleAddress: '10.61.1.85' };
+  const small = { ...lease, network: { ...network, netmask: '255.255.255.192' }, consoleAddress: '10.10.1.85' };
   assert.ok(validVisualAddress(pc, small));
-  for (const address of ['10.61.1.64', '10.61.1.127', '10.61.1.128']) assert.ok(!validVisualAddress(address, small));
+  for (const address of ['10.10.1.64', '10.10.1.127', '10.10.1.128']) assert.ok(!validVisualAddress(address, small));
 });
 
 function fixture(t) {
@@ -115,7 +115,7 @@ test('loss of ownership stops output, handoff creates a neutral session, network
   assert.deepEqual(f.frames[2].values.slice(2).map(Number), [1, 0, 0, 0, 0, -1, -1, -1, -1, -1]);
   f.sockets[0].emit('error', new Error('old socket'));
   assert.equal(f.sender.getStatus().state, 'sending');
-  f.lease = { ...lease, network: { ...network, address: '10.61.1.71' } };
+  f.lease = { ...lease, network: { ...network, address: '10.10.1.71' } };
   f.step(4000);
   assert.equal(f.frames.length, 3);
   assert.equal(f.sender.getStatus().state, 'error');
@@ -271,7 +271,7 @@ test('Windows receiver decodes the Mac wire format and rejects replayed packets'
     $files = @('Setup.cs', 'Inputs.cs', 'Osc.cs') | ForEach-Object { (Resolve-Path "visuals/windows/$_").Path }
     Add-Type -Path $files
     $cfg = [Gaslight.Setup]::Load((Resolve-Path 'visuals/windows').Path)
-    $null = $cfg.DJs.Add('10.61.1.72')
+    $null = $cfg.DJs.Add('10.10.1.72')
     $r = [Gaslight.Inputs]::new($cfg)
     $q = 0
     foreach ($b in ($env:VISUALS_TEST_DATA -split ',')) {
@@ -279,8 +279,8 @@ test('Windows receiver decodes the Mac wire format and rejects replayed packets'
       $path = $null
       $arg = $null
       if (![Gaslight.Osc]::TryDecode($packet, [ref]$path, [ref]$arg)) { throw 'Decode failure' }
-      if (!$r.Input('10.61.1.72', $path, $arg, $q * 1000)) { throw 'Parser rejection' }
-      if ($r.Input('10.61.1.72', $path, $arg, $q * 1000 + 1)) { throw 'Unexpected replay' }
+      if (!$r.Input('10.10.1.72', $path, $arg, $q * 1000)) { throw 'Parser rejection' }
+      if ($r.Input('10.10.1.72', $path, $arg, $q * 1000 + 1)) { throw 'Unexpected replay' }
       $q++
       if ($r.DJ.Sequence -ne $q) { throw 'Bad sequence' }
       if ($q -eq 2 -and (($r.EQ -join ',') -ne '25,64,88' -or !$r.ChangedTrack -or $r.BPM -ne 126.123 -or $r.Cross -ne 63)) { throw 'Bad mixture' }

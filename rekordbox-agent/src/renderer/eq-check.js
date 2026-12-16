@@ -10,6 +10,7 @@
     if (lighting.a9USB) return lighting.a9Fresh
       ? 'USB connected. On-air EQ appears above while sending.'
       : 'USB connected. Waiting for the A9 on-air signal over PRO DJ LINK.';
+    if (lighting.a9NetworkEQ && lighting.a9Fresh) return 'Network EQ · Receiving A9 knobs over PRO DJ LINK. USB takes priority when connected.';
     if (!lighting.a9Fresh) return 'Waiting for A9 on-air data over PRO DJ LINK. USB knob effects are off.';
     return lighting.tempoSource === 'Native CDJ'
       ? 'Network only · CDJ tempo and A9 on-air data active. USB knob effects are off.'
@@ -20,6 +21,8 @@
     toggle.disabled = pending || (lighting.enabled && !state.running);
     toggle.textContent = state.running ? 'End check' : 'Check EQ';
     el('eq-panel').hidden = !state.running;
+    el('eq-status').textContent = state.running ? 'Checking' : !lighting.enabled || lighting.state !== 'ready' ? ''
+      : lighting.a9USB ? 'USB connected' : lighting.a9NetworkEQ && lighting.a9Fresh ? 'Network EQ' : 'Network only';
     detail.textContent = failure || (lighting.enabled
       ? liveStatus()
       : state.running && state.connected

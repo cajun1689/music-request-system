@@ -4,12 +4,13 @@ import * as net from "net";
 import { performance } from "perf_hooks";
 import type { A9Controls } from "./lighting-connectors";
 import type { VisualLease } from "./lighting-controller";
-import { oscString, privateIPv4 } from "./lighting-protocol";
+import { oscString, privateIPv4, validMAPalette } from "./lighting-protocol";
 
 export const VISUALS_PORT = 9160;
 const DEFAULT_A9: A9Controls = { fx: 0, depth: 0, effect: -1, low: -1, mid: -1, high: -1, cross: -1 };
 const FRAME_MS = 50;
 const HEARTBEAT_MS = 1000;
+const MA_CUE_MS = 3800;
 
 function integer(value: number, min: number, max: number): boolean {
   return Number.isInteger(value) && value >= min && value <= max;
@@ -69,6 +70,9 @@ export class VisualsSender {
   private generation = 0;
   private sequence = 0;
   private bound = false;
+  private djFrameSent = false;
+  private cue = "";
+  private cueUntil = 0;
   private lastSent = -Infinity;
   private lastTrack = -1;
   private lastBpm = "";
@@ -84,6 +88,10 @@ export class VisualsSender {
     this.status = { address: this.status.address, state, detail, eq };
     // A hidden or destroyed renderer cannot affect either show.
     try { this.options.onStatus(this.getStatus()); } catch {}
+  }
+
+  private publishSending(eq = this.status.eq): void {
+    this.publish("sending", "Sending UDP 9160. Confirm reception on the Windows PC." + this.cue, eq);
   }
 
   private scopeOf(lease: VisualLease): string {
@@ -110,6 +118,9 @@ export class VisualsSender {
     const socket = this.socket;
     this.socket = null;
     this.bound = false;
+    this.djFrameSent = false;
+    this.cue = "";
+    this.cueUntil = 0;
     this.a9 = DEFAULT_A9;
     this.changed = false;
     if (socket) try { socket.close(); } catch {}
@@ -140,8 +151,30 @@ export class VisualsSender {
     }
   }
 
+  // Forward an observed MA report once, preserving its sequence for Windows replay checks.
+  onPalette(source: string, report: string): void {
+    const socket = this.socket;
+    if (!this.interval || !socket || !this.bound || !this.djFrameSent || this.status.state !== "sending") return;
+    const lease = this.options.lease();
+    if (!lease || source !== lease.consoleAddress || this.generation !== lease.generation
+        || this.scopeOf(lease) !== this.scope || !validVisualAddress(this.status.address, lease)
+        || !validMAPalette(report)) return;
+    const value = "v1|" + this.session + "|" + report.slice(3);
+    const packet = Buffer.concat([oscString("/fnm/palette"), oscString(",s"), oscString(value)]);
+    // A failed palette datagram must never stop the DJ stream or be retried on a later lease.
+    try { socket.send(packet, VISUALS_PORT, this.status.address, () => {}); } catch {}
+
+    // Report what MA sent. As on Windows, a running flow takes precedence over a static palette.
+    const [, , , mode, palette, flow] = report.split("|");
+    const label = mode !== "club" ? mode : flow !== "0" ? "flow " + flow : "palette " + palette;
+    this.cueUntil = (this.options.now?.() ?? performance.now()) + MA_CUE_MS;
+    this.cue = " grandMA " + label + ".";
+    this.publishSending();
+  }
+
   private open(lease: VisualLease): void {
     this.close();
+    this.publish("waiting", "Opening visuals output…");
     this.session = randomBytes(12).toString("hex");
     this.generation = lease.generation;
     this.sequence = 0;
@@ -173,6 +206,10 @@ export class VisualsSender {
       const socket = this.socket;
       if (!socket || !this.bound) return;
       const now = this.options.now?.() ?? performance.now();
+      if (this.cue && now >= this.cueUntil) {
+        this.cue = "";
+        this.publishSending();
+      }
       const bpm = bpmField(lease.bpm);
       const elapsed = now - this.lastSent;
       if (elapsed < FRAME_MS || (elapsed < HEARTBEAT_MS && !this.changed
@@ -186,7 +223,10 @@ export class VisualsSender {
       socket.send(packet, VISUALS_PORT, this.status.address, error => {
         if (this.socket !== socket) return;
         if (error) this.fail("Visuals output stopped. " + error.message);
-        else this.publish("sending", "Sending UDP 9160. Confirm reception on the Windows PC.", eq);
+        else {
+          this.djFrameSent = true;
+          this.publishSending(eq);
+        }
       });
     } catch (error) {
       this.fail("Visuals output stopped. " + String(error));

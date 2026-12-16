@@ -60,6 +60,7 @@ test('USB check renders both decks, clears disconnected levels and yields to Mus
   await el('eq-toggle').click();
   update({running:true,connected:true,values:[0,64,127,63,65,-1]});
   assert.equal(el('eq-panel').hidden,false);
+  assert.equal(el('eq-status').textContent,'Checking');
   assert.equal(el('eq-0').textContent,'0');
   assert.equal(el('eq-2').textContent,'127');
   assert.equal(el('eq-4').className,'centered');
@@ -77,6 +78,60 @@ test('USB check renders both decks, clears disconnected levels and yields to Mus
   assert.match(el('eq-detail').textContent,/Waiting for CDJ tempo/);
   lighting({...ready,a9Fresh:false});
   assert.match(el('eq-detail').textContent,/Waiting for A9 on-air/);
-  lighting({...ready,a9USB:true});
+  lighting({...ready,a9NetworkEQ:true});
+  assert.match(el('eq-detail').textContent,/Network EQ/);
+  assert.equal(el('eq-status').textContent,'Network EQ');
+  lighting({...ready,a9USB:true,a9NetworkEQ:true});
   assert.match(el('eq-detail').textContent,/USB connected/);
+});
+
+test('the rehearsal test is hidden in production, restricted to the booth preset and disabled while sending', async()=>{
+  let route=null,calls=0,lighting;
+  const bridge={
+    onLightingStatus(fn){lighting=fn;},onVisualsStatus(){},
+    async getLightingStatus(){return {enabled:false,state:'off'};},
+    async getVisualsStatus(){return {address:'',savedAddress:'10.12.15.42',state:'off',soundcheck:route};},
+    async checkVisualScene(){calls++;return true;}
+  };
+  const regular=await screen('visuals',bridge);
+  assert.ok(regular('soundcheck').hidden);
+  await regular('test-scene').click();
+  route={source:'10.12.15.12',destination:'10.12.15.42'};
+  const el=await screen('visuals',bridge);
+  assert.equal(el('soundcheck').hidden,false);
+  assert.equal(calls,0);
+  await el('test-scene').click();
+  assert.equal(calls,1);
+  assert.match(el('scene-result').textContent,/Test sent/);
+  el('visuals-address').value='10.12.15.43';el('visuals-address').input();
+  assert.equal(el('test-scene').disabled,true);
+  lighting({enabled:true,state:'ready'});
+  assert.ok(el('soundcheck').hidden);
+  assert.equal(calls,1);
+});
+
+test('every main panel is an independent disclosure with the four booth panels open by default',()=>{
+  const html=fs.readFileSync('src/renderer/index.html','utf8');
+  const cards=[...html.matchAll(/<details class="card" id="([\w-]+)"([^>]*)>\s*<summary class="card-header">([\s\S]*?)<\/summary>/g)];
+  assert.equal(cards.length,(html.match(/class="card"/g)||[]).length);
+  assert.deepEqual(cards.map(m=>m[1]),[
+    'lighting-card','visuals-card','status-card','shoutouts-card','requests-card','genre-votes-card',
+    'fire-sale-card','device-pairing-card','configuration-card','manual-push-card','library-sync-card',
+    'update-card','activity-log-card'
+  ]);
+  assert.deepEqual(cards.filter(m=>/\bopen\b/.test(m[2])).map(m=>m[1]),
+    ['lighting-card','visuals-card','requests-card','genre-votes-card']);
+  for(const [,id,attrs,header] of cards) {
+    assert.doesNotMatch(attrs,/\bname\s*=/,id+' cannot close another panel');
+    assert.match(header,/class="card-title"/,id);
+    assert.doesNotMatch(header,/<(button|input|a|select)\b/,id);
+  }
+  const headers=cards.map(m=>m[3]).join('');
+  for(const id of ['requests-count','genre-total','lighting-state','visuals-state','log-count','pairing-badge','fire-sale-status','shoutouts-count','status-badge','update-badge']) {
+    assert.ok(headers.includes('id="'+id+'"'),id);
+  }
+  assert.match(html,/<details class="eq-section" id="eq-section">/);
+  assert.match(html,/<details class="card" id="shoutouts-card" style="display:none/);
+  const ids=[...html.split('<script>')[0].matchAll(/\bid="([^"]+)"/g)].map(m=>m[1]);
+  assert.equal(new Set(ids).size,ids.length);
 });

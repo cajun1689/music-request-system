@@ -9,3 +9,9 @@ The DJ Bridge updater installs the Mac controls. The receiver runs separately on
 5. The show status feed requires a separate, venue-specific MA sender. Local EQ output stays idle without a fresh club state. This package does not modify the show or install a console plugin. Use Q to quit.
 
 Only test **03-Run-Live.cmd** after configuring a dedicated layer in a backup composition and confirming the output screens are isolated. The Arena layer Dashboard uses links 1–3 for low, mid and high cuts and 4–6 for boosts in the same order. Map each to a separate effect, starting dry. Links 7 and 8 are optional FX and energy controls. B toggles bypass. Q exits. Keep Playlist=Audio to preserve the local timer. No WING connection is required.
+
+## Change scenes on a live mix
+
+For a timed Synesthesia playlist with an extra scene change on each mix, set `Playlist=DJTrack` and `TrackCooldown=5`. Leave all three layers at zero, both playlist names blank, and `PaletteRelay=false`. On the PC, enable Synesthesia OSC input on the configured port, choose the four-minute playlist and start playback. Check for track updates in Monitor first, quit Monitor, and run the live receiver on isolated preview screens. Cueing with the channel closed should leave the current scene alone. Bringing in a different song should advance once after about two seconds. Leave five seconds between changes. The timer keeps running independently. XT feedback is optional in this mode.
+
+Reserve the wired IPs at the venue. If the PC address changes, update Bind on the PC and the saved Windows destination on each Mac. If a DJ Mac changes IP, update DJ and any corresponding Windows firewall scope. Use a dedicated booth LAN and keep the approved source list specific. Recheck reception before the set.

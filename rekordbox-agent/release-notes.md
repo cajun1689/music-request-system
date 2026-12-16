@@ -1,8 +1,8 @@
-DJ Bridge 1.14.7 adds Club visuals and a two-channel DJM-A9 USB check.
+DJ Bridge 1.14.8 for Mac
 
-- For stick sets, leave the CDJs and DJM-A9 on PRO DJ LINK. Network tempo and on-air track changes work without the A9 USB cable when deck, beat and mixer status are available. USB adds EQ, fader and Beat FX data. If it drops, these effects return to neutral. After reconnecting, move a knob to refresh it. Keep any USB connections needed for Serato audio or control.
-- With Music connectors off, click Check EQ. Move LOW, MID and HIGH on channels 2 and 3 and return them to noon. The check closes after two minutes and sends no data to the booth.
-- Save the Windows visuals PC’s wired IPv4 address once on each Mac. Only the DJ controlling the booth MA can start sending. The sender starts off every time you launch Bridge.
-- The Windows receiver needs to allow each DJ Mac. Check its monitor for incoming data before enabling any effects. Video setup on the PC and the optional XT status plugin are separate.
+- In Club Lighting, open Connection and saved levels with Music connectors off to choose the booth adapter. Bridge remembers the local adapter by MAC address and uses its current IP when reconnecting. Automatic selection remains the default.
+- A brief gap in a playing CDJ’s track ID no longer counts as a new mix. If another app blocks UDP 50001, Bridge explains how to restore the on-air signal.
+- The booth panels collapse independently. Compatible DJM-A9 network reports can provide EQ readings when USB is absent. USB remains the preferred source.
+- Club visuals can forward supported grandMA3 palette reports to a configured receiver. The visual effects require a separate setup on the PC and console.
 
-This version also includes djay Pro for Mac support from 1.14.6. Existing Serato, Rekordbox and native CDJ workflows remain available.
+Save the Windows PC’s wired IP and check that the receiver allows this Mac’s current address. Sending starts off on each launch. If your older copy cannot check for updates, install the signed DMG between sets.

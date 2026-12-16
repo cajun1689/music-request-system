@@ -6,10 +6,44 @@
   let pending = false;
   let revision = 0;
   let actionError = null;
+  const adapter = el('booth-adapter');
+  let loadingAdapters = false;
+  let selectedAdapter = '';
+  function showAdapters(list) {
+    adapter.replaceChildren(new Option('Automatic', ''));
+    for (const row of list.choices) adapter.add(new Option(row.label, row.value));
+    if (list.selected === 'unavailable') {
+      const missing = new Option('Saved adapter unavailable', 'unavailable');
+      missing.disabled = true;
+      adapter.add(missing);
+    }
+    selectedAdapter = list.selected;
+    adapter.value = selectedAdapter;
+  }
+  if (bridge.getBoothAdapters && bridge.saveBoothAdapter) {
+    const settings = el('lighting-settings');
+    settings.addEventListener('toggle', async () => {
+      if (!settings.open || loadingAdapters || pending) return;
+      loadingAdapters = true;
+      adapter.disabled = true;
+      try { showAdapters(await bridge.getBoothAdapters()); }
+      catch (error) { actionError = error.message || String(error); }
+      finally { loadingAdapters = false; if (state) update(state); }
+    });
+    adapter.addEventListener('change', () => {
+      if (adapter.disabled) return;
+      const choice = adapter.value;
+      return action(async () => {
+        try { showAdapters(await bridge.saveBoothAdapter(choice)); }
+        catch (error) { adapter.value = selectedAdapter; throw error; }
+      });
+    });
+  }
   function update(s) {
     if (!s) return;
     state = s;
     el('lighting-enabled').checked = s.enabled;
+    adapter.disabled = pending || loadingAdapters || s.enabled;
     const names = { off: 'Off', searching: 'Finding MA', standby: 'Other DJ controls', ready: 'Connected', migration: 'Setup needed', error: 'Needs attention' };
     el('lighting-state').textContent = names[s.state] || s.state;
     el('lighting-state').className = 'status-badge ' + (s.state === 'ready' ? 'connected' : 'idle');

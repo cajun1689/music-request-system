@@ -18,11 +18,11 @@ namespace Gaslight {
             if(Console.IsOutputRedirected) return;
             Inputs a=d.Data;
             string[] rows={
-                " FNM   /   GASLIGHT                              "+(live?"LIVE   Local OSC":"MONITOR   No output"),
-                " "+cfg.Bind+"  UDP 9160        Show: "+d.State.ToUpperInvariant()+"     "+(d.Tracking?"TRACK MODE":"LOCAL PLAYLIST"),
+                " FNM   /   GASLIGHT   "+(cfg.PaletteRelay?"Synesthesia + color   ":cfg.DJTrack?"Synesthesia only   ":"")+(live?"LIVE   Local OSC":"MONITOR   No output"),
+                " "+cfg.Bind+"  UDP 9160        Show: "+d.State.ToUpperInvariant()+"     "+(cfg.DJTrack?"PLAYLIST TIMER + MIXES":d.Tracking?"TRACK MODE":"LOCAL PLAYLIST"),
                 "",
-                " grandMA3 XT     "+Source(a.MA,t),
-                " Active palette  "+a.Palette+"  "+(cfg.Names[a.Palette]??"-")+"     Flow "+a.Flow+"    Look "+a.Look,
+                cfg.PaletteRelay?" XT via Bridge   "+Source(a.Relay,t):" grandMA3 XT     "+Source(a.MA,t),
+                cfg.PaletteRelay?" Clip color      "+d.ColorState:" Active palette  "+a.Palette+"  "+(cfg.Names[a.Palette]??"-")+"     Flow "+a.Flow+"    Look "+a.Look,
                 " DJ Bridge       "+Source(a.DJ,t),
                 " Track counter   "+a.Track+"     BPM "+a.BPM.ToString("F1")+"     Beat FX "+a.FX+"    Depth "+a.Depth,
                 " Synesthesia     "+(t-a.LevelAt>500?"No level data":a.Level.ToString("P0")+" level")+"      MC "+mic,
@@ -51,7 +51,7 @@ namespace Gaslight {
 
         public static void Demo(Setup cfg) {
             // In-memory simulation. Never instantiate sockets, microphones or a process for other apps.
-            cfg.EqLayer=1; cfg.ExtraLayer=2; cfg.OverlayLayer=3; cfg.Track=true; cfg.TrackCooldown=20;
+            cfg.EqLayer=1; cfg.ExtraLayer=2; cfg.OverlayLayer=3; cfg.Track=true; cfg.DJTrack=false; cfg.TrackCooldown=20;
             cfg.TrackList=cfg.BackupList="";
             cfg.BeatFX=true; cfg.Energy=true; cfg.DJs.Add("10.10.1.72");
             Director d=new Director(cfg,(syn,path,v)=>{Osc.Encode(path,v);});
@@ -74,6 +74,40 @@ namespace Gaslight {
             if(d.SceneChanges!=1 || d.Faults!=0 || d.Tracking || d.Sent==0) throw new InvalidOperationException("Demo state check failed");
             Console.WriteLine("PASS   Opening, EQ sweeps, announcement, scene change, fallback, white and stop.");
         }
+        // Intentional local rehearsal. No LAN listener, mixer, Arena or console access.
+        static void TestPlaylist(Setup cfg) {
+            if(!cfg.DJTrack) throw new ArgumentException("Set Playlist=DJTrack to test the selected Synesthesia playlist.");
+            cfg.CheckLive();
+            string source=new System.Collections.Generic.List<string>(cfg.DJs)[0];
+            using(var socket=new System.Net.Sockets.UdpClient(new System.Net.IPEndPoint(System.Net.IPAddress.Loopback,0))) {
+                socket.Connect(System.Net.IPAddress.Loopback,cfg.SynPort);
+                Director d=new Director(cfg,(syn,path,v)=>{
+                    if(!syn || (path!="/playlist/play" && path!="/playlist/next")) throw new InvalidOperationException("Unexpected test command");
+                    byte[] msg=Osc.Encode(path,v);
+                    socket.Send(msg,msg.Length);
+                    Console.WriteLine("Sent to Synesthesia  "+path+" "+v);
+                });
+                var clock=Stopwatch.StartNew();
+                Console.WriteLine("One simulated track change. Check for one new scene and a running countdown.");
+                int sequence=0;
+                try {
+                    while(clock.ElapsedMilliseconds<9500) {
+                        long ms=clock.ElapsedMilliseconds;
+                        if(ms<5000 && ms>=sequence*1000L) {
+                            int track=sequence==0?0:1;
+                            if(!d.Data.Input(source,"/fnm/dj","v2|Check|"+(++sequence)+"|"+track+"|126|0|0|-1|-1|-1|-1|-1",ms))
+                                throw new InvalidOperationException("Unexpected test input failure");
+                        }
+                        d.Tick(ms);
+                        Thread.Sleep(35);
+                    }
+                    if(d.SceneChanges!=1 || d.Tracking || d.Faults>0) throw new InvalidOperationException("Check playlist and press Play to restore timed playback.");
+                    Console.WriteLine("One Next and Play sent. Check that the Synesthesia timer is counting down.");
+                } finally {
+                    d.Stop(clock.ElapsedMilliseconds);
+                }
+            }
+        }
         public static int Run(string folder,string mode) {
             done=false;
             try {
@@ -81,6 +115,7 @@ namespace Gaslight {
                 if(mode=="devices") { foreach(string name in McInput.Devices()) Console.WriteLine(name);return 0; }
                 Setup cfg=Setup.Load(folder);
                 if(mode=="demo") { Demo(cfg); return 0; }
+                if(mode=="playlist-test") { TestPlaylist(cfg); return 0; }
                 if(mode!="monitor" && mode!="live") throw new ArgumentException("Use monitor, demo, devices or live.");
                 bool live=mode=="live";
                 if(live) cfg.CheckLive();

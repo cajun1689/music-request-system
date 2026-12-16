@@ -263,7 +263,7 @@ namespace Gaslight
             }
             string path; object arg;
             if (!Osc.Decode(data, 0, size, out path, out arg) || !(arg is string) ||
-                (path != "/fnm/ma" && path != "/fnm/dj")) return 0;
+                (path != "/fnm/ma" && path != "/fnm/dj" && path != "/fnm/palette")) return 0;
             deliver(source.ToString(), path, arg);
             return 1;
         }

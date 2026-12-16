@@ -88,7 +88,15 @@ export class LightingDJState {
       this.last.set(deck.player, deck.playing && deck.onAir ? deck.identity : null);
       return null;
     }
-    if (deck.identity === null) { this.last.set(deck.player, null); this.pending.delete(deck.player); return null; }
+    if (deck.identity === null) {
+      // A playing CDJ can briefly report an unknown source or track ID.
+      // Restart confirmation, but only rearm the same song for an empty deck.
+      this.pending.delete(deck.player);
+      if (!deck.playing && packet[40] === 0 && packet[41] === 0 && packet[42] === 0 && packet.readUInt32BE(44) === 0) {
+        this.last.set(deck.player, null);
+      }
+      return null;
+    }
     if (!deck.playing || !deck.onAir || deck.identity === this.last.get(deck.player)) { this.pending.delete(deck.player); return null; }
     const previous = this.pending.get(deck.player);
     if (!previous || previous.identity !== deck.identity) { this.pending.set(deck.player, { identity: deck.identity, since: now }); return null; }

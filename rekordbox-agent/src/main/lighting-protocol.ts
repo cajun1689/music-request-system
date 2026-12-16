@@ -37,6 +37,30 @@ export function decodeOSCString(packet: Buffer, address: string): string | null 
   return offset === packet.length ? result : null;
 }
 
+/** Accept only the states emitted by FNMVisuals.lua, including its explicit hold. */
+export function validMAPalette(value: string): boolean {
+  if (typeof value !== "string" || value.length > 80) return false;
+  const fields = value.split("|");
+  const [version, session, sequence, mode, palette, flow, look] = fields;
+  if (fields.length !== 7 || version !== "v1" || !/^[A-Za-z0-9]{1,32}$/.test(session)
+      || !/^[1-9]\d{0,9}$/.test(sequence) || Number(sequence) > 2147483647) return false;
+  if (mode === "club") {
+    return [palette, flow, look].every((field, i) =>
+      /^(0|[1-9]\d?)$/.test(field) && Number(field) <= [28, 16, 35][i])
+      && (palette !== "0" || flow !== "0");
+  }
+  if (flow !== "0" || look !== "0") return false;
+  if (mode === "opening" || mode === "white") return palette === "12";
+  return ["early", "stop", "hold"].includes(mode) && palette === "0";
+}
+
+export function parseMAPalette(packet: Buffer): string | null {
+  const value = decodeOSCString(packet, "/fnm/ma");
+  if (!value || !validMAPalette(value)) return null;
+  // Require canonical OSC padding on this separate, unsolicited input.
+  return packet.equals(Buffer.concat([oscString("/fnm/ma"), oscString(",s"), oscString(value)])) ? value : null;
+}
+
 export interface LightingReply {
   nonce: string;
   result: string;

@@ -14,15 +14,19 @@ namespace Gaslight {
         public int SceneChanges, Sent, Faults;
         public string LastError="";
         readonly double[] values=new double[16], lastValues=new double[16];
-        readonly uint[] start=new uint[3], current=new uint[3], target=new uint[3];
-        long previous=-1, lastNext=-100000, fadeAt, lastRefresh=-100000, lastDrop=-100000, dipSince=-1;
+        readonly uint[] start=new uint[6], current=new uint[6], target=new uint[6];
+        long previous=-1, lastNext=-1, fadeAt, lastRefresh=-100000, lastDrop=-100000, dipSince=-1;
         long peakSince=-1, peakUntil=-1, handoffUntil=-1, resumeAt=-1;
         string previousDJ="", previousMode="";
         bool used, autoPeak, paused, recovering, inFade;
         int color, overlay=-1;
+        public string ColorState="dry";
+        readonly int pickerCount;
+        float mix, startMix;
         double smoothed, energy;
         public Director(Setup setup, Action<bool,string,object> send) {
             cfg=setup; output=send; Data=new Inputs(cfg);
+            pickerCount=Array.FindAll(cfg.Colors,x=>x!="").Length;
             for(int i=0;i<16;i++) lastValues[i]=-10;
         }
         public double Value(int n) { return values[n-1]; }
@@ -83,6 +87,44 @@ namespace Gaslight {
             }
             inFade=f<1;
         }
+        // In DJTrack, only the dedicated NDI clip's effect can receive color.
+        // Keep this independent of track changes, the local timer and legacy XT mode.
+        void Dry() {
+            if(color!=0) Send(false,cfg.ColorMix,0f);
+            color=0; mix=0; ColorState="dry";
+        }
+        void Tint(long t,bool validMA) {
+            if(!Data.HasColor(t) || Bypass || Closing || Announce || Mic ||
+                (Data.MA.Session!="" && (!validMA || Data.MAHold || Data.Mode!=Data.RelayMode))) {
+                Dry(); return;
+            }
+            // A running 122 flow supersedes the static 121 cue underneath it.
+            int flow=Data.RelayFlow, id=flow>0?28+flow:Data.RelayPalette;
+            if(id==0) { Dry(); return; }
+            bool changed=id!=color;
+            bool refresh=changed || t-lastRefresh>=2000;
+            if(changed) {
+                uint[] stops=flow>0?cfg.Flows[flow]:cfg.RGB[id];
+                ColorState=flow>0?"Flow "+flow+"  "+cfg.FlowNames[flow]:"Palette "+id+"  "+cfg.Names[id];
+                for(int j=0;j<pickerCount;j++) {
+                    // Sample long flows evenly on effects with fewer pickers.
+                    int index=flow>0 && stops.Length>pickerCount?j*stops.Length/pickerCount:j%stops.Length;
+                    target[j]=stops[index];
+                    start[j]=color==0?target[j]:current[j];
+                }
+                startMix=mix; fadeAt=t; color=id;
+            }
+            if(refresh) lastRefresh=t;
+            double f=cfg.FadeSeconds<=0?1:Clamp((t-fadeAt)/(1000*cfg.FadeSeconds));
+            for(int j=0;j<pickerCount;j++) {
+                uint v=Interpolate(start[j],target[j],f);
+                if(refresh || current[j]!=v) Send(false,cfg.Colors[j],v);
+                current[j]=v;
+            }
+            float next=(float)(startMix+(cfg.ColorStrength-startMix)*f);
+            if(refresh || next!=mix) Send(false,cfg.ColorMix,next);
+            mix=next;
+        }
         void Music(long t,double dt,bool enabled) {
             // Require a sustained quiet passage followed by a returning bass transient.
             // This estimates a musical accent, never a guaranteed beat position.
@@ -103,28 +145,54 @@ namespace Gaslight {
             } else peakSince=-1;
             autoPeak=cfg.AutoPeak && t<peakUntil;
         }
+        bool ReadyForNext(long t) { return lastNext<0 || t-lastNext>=cfg.TrackCooldown*1000L; }
+        void PauseTimer(long t) {
+            Send(true,"/playlist/play",0);
+            paused=true; recovering=false; resumeAt=t+600;
+        }
         void Playlist(bool take, bool next,long t) {
             if(!cfg.Track) return;
             if(take!=Tracking) {
                 Tracking=take; resumeAt=-1;
                 if(take) {
                     if(cfg.TrackList!="") Send(true,"/playlist/select",cfg.TrackList);
-                    Send(true,"/playlist/play",0);
-                    paused=true; lastNext=t; recovering=false; resumeAt=t+600;
+                    PauseTimer(t);
+                    // A positive startup snapshot is only a baseline. A genuine 0 -> 1
+                    // in club mode should advance immediately, even on entry.
+                    if(!next) lastNext=t;
                 } else if(paused) {
                     if(cfg.BackupList!="") Send(true,"/playlist/select",cfg.BackupList);
                     Send(true,"/playlist/play",1);
                     paused=false; recovering=true; resumeAt=t+600;
                 }
             }
+            if(take && next && ReadyForNext(t)) {
+                Send(true,"/playlist/next",null); SceneChanges++; lastNext=t;
+            }
             // Retransmit only idempotent play, never a lost or suppressed Next event.
             if(take && resumeAt>=0 && t>=resumeAt) { Send(true,"/playlist/play",0); resumeAt=-1; }
             if(!take && recovering && t>=resumeAt) { Send(true,"/playlist/play",1); recovering=false; }
-            if(take && next && t-lastNext>=cfg.TrackCooldown*1000L) {
-                Send(true,"/playlist/next",null); SceneChanges++; lastNext=t;
+        }
+        void DJPlaylist(long t,bool dj,bool validMA,bool changed,bool baseline) {
+            // No XT status plugin is required. Once seen, its stops, ambiguous
+            // states and signal loss stay authoritative until a fresh club report.
+            bool blocked=Data.MA.Session!="" && (!validMA || Data.MAHold || Data.Mode!="club");
+            bool ready=dj && !blocked && !Bypass && !Closing && !Announce && !Mic;
+            bool next=ready && changed && ReadyForNext(t);
+            // Synesthesia owns the backup timer, including during a long song,
+            // dropped packets or a receiver crash. Never pause or restart it on
+            // heartbeats. Each accepted mix advances once and ensures Play is on.
+            Tracking=ready && (next || (Tracking && !baseline));
+            if(next) {
+                Send(true,"/playlist/next",null);
+                Send(true,"/playlist/play",1);
+                SceneChanges++; lastNext=t;
             }
+            State=Bypass?"bypass":blocked?"XT hold":Closing?"closing":Announce || Mic?"announcement":
+                !dj?"waiting for DJ":Tracking?"DJ track":"waiting for mix";
         }
         void Release(long t) {
+            if(cfg.DJTrack) { if(cfg.PaletteRelay) Dry(); Tracking=false; return; }
             Playlist(false,false,t);
             if(used) {
                 for(int i=0;i<16;i++) Link(i,i==12?.5:0,1,true);
@@ -141,6 +209,12 @@ namespace Gaslight {
             double dt=previous<0?40:Math.Min(t-previous,250); previous=t;
             bool dj=Data.DJ.Alive(t), valid=Data.MA.Alive(t) && t-Data.LastKnown<3800;
             bool track=Data.ChangedTrack; Data.ChangedTrack=false;
+            bool baseline=Data.DJBaseline; Data.DJBaseline=false;
+            if(cfg.DJTrack) {
+                DJPlaylist(t,dj,valid,track,baseline);
+                if(cfg.PaletteRelay) Tint(t,valid);
+                return;
+            }
             if(Bypass || !valid) {
                 State=Bypass?"bypass":overlay==4?"stop held":"waiting";
                 if(Bypass && overlay==4) Overlay(0);

@@ -9,10 +9,15 @@ namespace Gaslight {
     public class Setup {
         public string Bind, MA, MicDevice, TrackList, BackupList;
         public string[] Colors;
+        public bool PaletteRelay;
+        public string ColorMix;
+        public double ColorStrength;
+        public readonly uint[][] Flows = new uint[17][];
+        public readonly string[] FlowNames = new string[17];
         public readonly HashSet<string> DJs = new HashSet<string>();
         public int ArenaPort, SynPort, AudioPort, EqLayer, ExtraLayer, OverlayLayer, Center, Deadband, SmoothingMs, TrackCooldown;
         public double FadeSeconds, FxCap, BoostCap, ThresholdDb;
-        public bool Track, BeatFX, Energy, AutoPeak;
+        public bool Track, DJTrack, BeatFX, Energy, AutoPeak;
         public readonly uint[][] RGB = new uint[29][];
         public readonly string[] Names = new string[29];
         readonly Dictionary<string,string> fields = new Dictionary<string,string>(StringComparer.OrdinalIgnoreCase);
@@ -70,6 +75,13 @@ namespace Gaslight {
             var layers = new HashSet<int>();
             foreach(int i in new int[]{EqLayer,ExtraLayer,OverlayLayer}) Check(i==0 || layers.Add(i),"use different layers");
             Colors = new string[]{Get("Color1"),Get("Color2"),Get("Color3")};
+            PaletteRelay=fields.ContainsKey("PaletteRelay") && Toggle("PaletteRelay");
+            ColorMix=fields.ContainsKey("ColorMix") ? Get("ColorMix") : "";
+            ColorStrength=fields.ContainsKey("ColorStrength") ? Value("ColorStrength",0.01,1) : 0.65;
+            if(PaletteRelay) {
+                Array.Resize(ref Colors,6);
+                for(int i=3;i<6;i++) Colors[i]=fields.ContainsKey("Color"+(i+1)) ? Get("Color"+(i+1)) : "";
+            } else Check(ColorMix=="","Enable PaletteRelay before assigning ColorMix");
             var used = new HashSet<string>();
             foreach(string s in Colors)
                 Check(s=="" || (Regex.IsMatch(s,@"^/composition/(?:[A-Za-z0-9_-]+/)*[A-Za-z0-9_-]+$") &&
@@ -77,10 +89,31 @@ namespace Gaslight {
             FadeSeconds=Value("FadeSeconds",0,10); Center=Num("Center",48,80); Deadband=Num("Deadband",0,12);
             SmoothingMs=Num("SmoothingMs",30,600); BoostCap=Value("BoostCap",0,1); FxCap=Value("FxCap",0,1);
             BeatFX=Toggle("BeatFX"); Energy=Toggle("Energy"); AutoPeak=Toggle("AutoPeak");
-            string play=Get("Playlist"); Check(play=="Track" || play=="Audio","Playlist must be Audio or Track");
-            Track=play=="Track"; TrackCooldown=Num("TrackCooldown",5,180);
+            string play=Get("Playlist");
+            DJTrack=play=="DJTrack";
+            Check(play=="Track" || play=="Audio" || DJTrack,"Playlist must be Audio, Track or DJTrack");
+            Track=play=="Track" || DJTrack; TrackCooldown=Num("TrackCooldown",5,180);
             TrackList=Get("TrackList");BackupList=Get("BackupList");
             Check((TrackList=="")== (BackupList=="") && (TrackList=="" || TrackList!=BackupList),"playlist names");
+            if(PaletteRelay) {
+                // A local effect on a single numbered clip. Never address global, layer,
+                // clip opacity, a relative selection, clip transport or audio.
+                var match=Regex.Match(ColorMix,@"\A(/composition/layers/[1-9]\d*/clips/[1-9]\d*/video/effects/[A-Za-z0-9_-]+/)(?:effect/)?opacity\z");
+                Check(DJTrack && match.Success && Colors[0]!="","PaletteRelay requires DJTrack, clip effect ColorMix and Color1");
+                string prefix=match.Groups[1].Value;
+                bool gap=false;
+                foreach(string address in Colors) {
+                    if(address=="") { gap=true; continue; }
+                    Check(!gap && address.StartsWith(prefix,StringComparison.Ordinal) &&
+                        Regex.IsMatch(address.Substring(prefix.Length),@"\A(?:effect/)?(?:[a-z0-9_-]*colou?r[a-z0-9_-]*|(?:colou?rs|palette)/[1-9]\d*(?:/colou?r)?)\z",RegexOptions.IgnoreCase),
+                        "Use consecutive color pickers belonging to the same clip effect as ColorMix");
+                }
+            }
+            if(DJTrack) {
+                Check(TrackList=="" && BackupList=="","DJTrack uses the current playlist. Clear TrackList and BackupList");
+                Check(EqLayer+ExtraLayer+OverlayLayer==0 && (PaletteRelay || used.Count==0),
+                    "DJTrack requires all layers at 0 and unassigned colors unless PaletteRelay is enabled");
+            }
             MicDevice=Get("MicDevice"); ThresholdDb=Value("ThresholdDb",-80,0);
             foreach (string key in fields.Keys) throw new FormatException("Unknown entry: "+key);
             foreach (string line in palettes.Split('\n')) {
@@ -97,7 +130,23 @@ namespace Gaslight {
             }
             for(int i=1;i<=28;i++) Check(Names[i]!=null, "missing palette " +i);
         }
+        public void LoadFlows(string flows) {
+            foreach(string line in flows.Split('\n')) {
+                if(line.Trim().Length==0 || line.StartsWith("#")) continue;
+                string[] row=line.Trim().Split('|');
+                Check(row.Length>=4 && row.Length<=8 && row[1].Trim()!="", "flow row");
+                int n=int.Parse(row[0], CultureInfo.InvariantCulture);
+                Check(n>=1 && n<=16 && FlowNames[n]==null,"duplicate or unknown flow");
+                FlowNames[n]=row[1]; Flows[n]=new uint[row.Length-2];
+                for(int i=2;i<row.Length;i++) {
+                    Check(Regex.IsMatch(row[i],@"^[0-9A-F]{6}$"),"flow RGB");
+                    Flows[n][i-2]=Convert.ToUInt32(row[i]+"FF",16);
+                }
+            }
+            for(int i=1;i<=16;i++) Check(FlowNames[i]!=null,"missing flow "+i);
+        }
         public void CheckLive() {
+            if(PaletteRelay) for(int i=1;i<=16;i++) Check(Flows[i]!=null,"load Flows.txt before palette matching");
             Check(OnLan(Bind),"enter a private PC address for Live");
             Check(EqLayer+ExtraLayer+OverlayLayer>0 || Track || Array.Exists(Colors,x=>x!=""), "no outputs assigned");
             Check(!Track || DJs.Count>0, "Track requires DJ allowlist");
@@ -105,7 +154,9 @@ namespace Gaslight {
             Check((!AutoPeak && !Energy) || AudioPort>0,"audio analysis requires AudioPort");
         }
         public static Setup Load(string folder) {
-            return new Setup(File.ReadAllText(Path.Combine(folder,"Gaslight.ini")), File.ReadAllText(Path.Combine(folder,"Palettes.txt")));
+            Setup cfg=new Setup(File.ReadAllText(Path.Combine(folder,"Gaslight.ini")), File.ReadAllText(Path.Combine(folder,"Palettes.txt")));
+            if(cfg.PaletteRelay) cfg.LoadFlows(File.ReadAllText(Path.Combine(folder,"Flows.txt")));
+            return cfg;
         }
     }
 }

@@ -1,6 +1,7 @@
 import {
   app,
   BrowserWindow,
+  dialog,
   ipcMain,
   Menu,
   Tray,
@@ -13,6 +14,8 @@ import log, { setLogWindow } from "./logger";
 import {
   getConfig,
   getEffectivePushSourceId,
+  getBoothAdapter,
+  saveBoothAdapter,
   getVisualsAddress,
   saveVisualsAddress,
   setConfig,
@@ -70,8 +73,10 @@ import {
 } from "./updater";
 
 import { DjayReader, djayNowPlaying, djayRunning, djayIsOnlyRunningSource } from "./djay-reader";
-import { LightingController } from "./lighting-controller";
+import { LightingController, lightingNetworks } from "./lighting-controller";
+import { adapterChoices, boothNetworks } from "./booth-adapter";
 import { EQCheck } from "./eq-check";
+import { checkScene, checkRoute } from "./visuals-soundcheck";
 import { VisualsSender } from "./visuals-sender";
 import { LightingConnectors } from "./lighting-connectors";
 import { legacyLightingFiles, migrateLegacyLighting } from "./lighting-legacy";
@@ -909,6 +914,8 @@ function initializeLighting(): void {
     legacySerato: () => readLastPlayedSeratoTrack(getConfig().musicLibraryPath || undefined),
   });
   lighting = new LightingController({ connectors,
+    networkInterfaces: () => boothNetworks(lightingNetworks(), getBoothAdapter()),
+    onPalette: (source, report) => visuals.onPalette(source, report),
     legacyNeedsMigration: () => !getConfig().lightingLegacyMigrated && legacyLightingFiles().length > 0,
     onStatus: (value) => {
       if (!value.enabled) visuals.stop();
@@ -1068,6 +1075,7 @@ ipcMain.handle(
       ...(partial as Partial<ConfigSchema>),
     };
 
+    delete proposed.boothAdapterMac; // Only change the adapter via the guarded booth control.
     if (proposed.softwareType === "showkontrol") {
       const generatedSourceId = `${proposed.sourceId.trim() || "booth"}-showkontrol`;
       proposed.showKontrolSourceId = proposed.showKontrolSourceId.trim() || generatedSourceId;
@@ -1447,7 +1455,34 @@ ipcMain.handle("quit-and-install", () => {
 
 // The saved destination never enables output. A USB check runs independently
 // of the venue network and automatically yields to Music connectors.
-ipcMain.handle("visuals-status", () => ({ ...visuals.getStatus(), savedAddress: getVisualsAddress() }));
+const previewConfig = rehearsal ? require("../../package.json") : null;
+const soundcheck = previewConfig?.rehearsalVisualsSource && previewConfig?.rehearsalVisualsAddress
+  ? { source: previewConfig.rehearsalVisualsSource, destination: previewConfig.rehearsalVisualsAddress } : null;
+ipcMain.handle("visuals-status", () => ({ ...visuals.getStatus(), savedAddress: getVisualsAddress(), soundcheck }));
+if (soundcheck) {
+  let testing = false, nextCheck = 0;
+  ipcMain.handle("visuals-soundcheck", async event => {
+    const win = mainWindow;
+    const idle = () => !isQuitting && !!win && win === mainWindow && !win.isDestroyed() && win.isVisible()
+      && event.sender === win.webContents && event.senderFrame === win.webContents.mainFrame
+      && !lighting?.getStatus().enabled && visuals.getStatus().state === "off"
+      && getVisualsAddress() === soundcheck.destination;
+    if (!win || !idle() || testing || Date.now() < nextCheck) throw new Error("Soundcheck unavailable. Stop output and wait six seconds.");
+    testing = true;
+    try {
+      checkRoute(soundcheck);
+      const answer = await dialog.showMessageBox(win, {
+        type: "question", buttons: ["Cancel", "Advance one scene"], defaultId: 0, cancelId: 0,
+        message: "Change the visuals on the connected screens?",
+        detail: `Simulate one track change from ${soundcheck.source} to ${soundcheck.destination} on UDP 9160. Use only when the receiver says Waiting for DJ. Lighting stays untouched.`
+      });
+      if (answer.response !== 1) return false;
+      await checkScene(soundcheck, idle);
+      nextCheck = Date.now() + 6000;
+      return true;
+    } finally { testing = false; }
+  });
+}
 ipcMain.handle("visuals-save", (event, value: unknown) => {
   if (isQuitting || event.sender !== mainWindow?.webContents || ["waiting", "sending"].includes(visuals.getStatus().state)) {
     throw new Error("Stop sending before changing the saved address.");
@@ -1469,6 +1504,19 @@ ipcMain.handle("visuals-start", (event, address: unknown) => {
 ipcMain.handle("visuals-stop", () => visuals.stop());
 
 // Lighting is local and independent of request-event pairing.
+ipcMain.handle("booth-adapters", event => {
+  if (isQuitting || event.sender !== mainWindow?.webContents) throw new Error("Open DJ Bridge to check adapters.");
+  return adapterChoices(lightingNetworks(), getBoothAdapter());
+});
+ipcMain.handle("booth-adapter-save", (event, value: unknown) => {
+  if (isQuitting || event.sender !== mainWindow?.webContents || !lighting?.canChangeAdapter() || typeof value !== "string") {
+    throw new Error("Turn off Music connectors and finish any lighting action before changing adapters.");
+  }
+  const networks = lightingNetworks();
+  boothNetworks(networks, value); // Reject stale or ambiguous choices before replacing the saved preference.
+  saveBoothAdapter(value);
+  return adapterChoices(networks, value);
+});
 ipcMain.handle("lighting-status", () => lighting ? { ...lighting.getStatus(), visualsSource: lighting.getVisualLease()?.network.address } : null);
 ipcMain.handle("lighting-enable", async (_event, enabled: unknown) => {
   if (typeof enabled !== "boolean" || !lighting) throw new Error("Invalid lighting setting");
