@@ -81,7 +81,8 @@ export class VisualsSender {
   private generation = 0;
   private sequence = 0;
   private bound = false;
-  private djFrameSent = false;
+  // Last local UDP completion. The receiver's Track counter is checked separately.
+  private sentFrame: { sequence: number; track: number } | null = null;
   private cue = "";
   private cueUntil = 0;
   private lastSent = -Infinity;
@@ -102,8 +103,10 @@ export class VisualsSender {
   }
 
   private publishSending(eq = this.status.eq): void {
+    if (!this.sentFrame) return;
     this.publish("sending", (this.mac ? "Receiver MAC verified · " + this.status.address + " · UDP 9160."
-      : "Sending UDP 9160. Confirm reception on the Windows PC.") + this.cue, eq);
+      : "Sending UDP 9160. Confirm reception on the Windows PC.") +
+      " Track count sent " + this.sentFrame.track + "." + this.cue, eq);
   }
 
   private scopeOf(lease: VisualLease): string {
@@ -135,7 +138,7 @@ export class VisualsSender {
     const socket = this.socket;
     this.socket = null;
     this.bound = false;
-    this.djFrameSent = false;
+    this.sentFrame = null;
     this.cue = "";
     this.cueUntil = 0;
     this.a9 = DEFAULT_A9;
@@ -171,7 +174,7 @@ export class VisualsSender {
   // Forward an observed MA report once, preserving its sequence for Windows replay checks.
   onPalette(source: string, report: string): void {
     const socket = this.socket;
-    if (!this.interval || !socket || !this.bound || !this.djFrameSent || this.status.state !== "sending") return;
+    if (!this.interval || !socket || !this.bound || !this.sentFrame || this.status.state !== "sending") return;
     const lease = this.options.lease();
     if (!lease || (this.mac && this.route?.address() !== this.status.address) || source !== lease.consoleAddress || this.generation !== lease.generation
         || this.scopeOf(lease) !== this.scope || !validVisualAddress(this.status.address, lease)
@@ -217,9 +220,10 @@ export class VisualsSender {
           this.session = randomBytes(12).toString("hex");
           this.sequence = 0;
           this.lastSent = -Infinity;
-          this.djFrameSent = false;
+          this.sentFrame = null;
           this.cue = "";
           this.a9 = DEFAULT_A9;
+          this.publish("waiting", "Opening visuals output…");
           try { this.options.onResolved?.(ip); } catch { /* The in-memory route is still usable. */ }
         }
       });
@@ -257,7 +261,7 @@ export class VisualsSender {
       if (this.mac) {
         this.route?.tick();
         if (!this.route?.address()) {
-          this.djFrameSent = false;
+          this.sentFrame = null;
           this.publish("waiting", "Finding the saved receiver. Check the PC is in MAC mode and allows this Mac.");
           return;
         }
@@ -271,17 +275,23 @@ export class VisualsSender {
       const elapsed = now - this.lastSent;
       if (elapsed < FRAME_MS || (elapsed < HEARTBEAT_MS && !this.changed
           && this.lastTrack === lease.track && this.lastBpm === bpm)) return;
-      const packet = encodeVisualDJ(this.session, ++this.sequence, lease.track, lease.bpm, this.a9);
-      this.lastTrack = lease.track;
+      const session = this.session, sequence = ++this.sequence, track = lease.track;
+      const packet = encodeVisualDJ(session, sequence, track, lease.bpm, this.a9);
+      this.lastTrack = track;
       this.lastBpm = bpm;
       this.lastSent = now;
       this.changed = false;
       const eq: VisualStatus["eq"] = [this.a9.low, this.a9.mid, this.a9.high];
       socket.send(packet, VISUALS_PORT, this.status.address, error => {
-        if (this.socket !== socket || (this.mac && !this.route?.address())) return;
+        // DHCP can rotate the session on the same socket. Late completions
+        // cannot restore its count or overwrite a more recent EQ reading.
+        if (this.socket !== socket || this.session !== session || sequence <= (this.sentFrame?.sequence ?? 0) ||
+            (this.mac && !this.route?.address())) return;
+        const live = this.options.lease();
+        if (!live || live.generation !== this.generation || this.scopeOf(live) !== this.scope) return;
         if (error) this.socketFailure("Visuals output stopped. " + error.message);
         else {
-          this.djFrameSent = true;
+          this.sentFrame = { sequence, track };
           this.publishSending(eq);
         }
       });

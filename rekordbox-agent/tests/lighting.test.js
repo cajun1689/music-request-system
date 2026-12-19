@@ -16,6 +16,10 @@ test('fixed protocol rejects command injection, public hosts and malformed repli
  for(const address of ['8.8.8.8','127.0.0.1','10.0.0.999','010.0.0.1']) assert.equal(privateIPv4(address),false);
  assert.throws(()=>lightingCommand('track',id,nonce,'10.0.0.1','DJ',"cdj'; Off Sequence Thru"));
  assert.throws(()=>lightingCommand('start',id,nonce,'10.0.0.1','DJ','unexpected'));
+ assert.match(lightingCommand('hello',id,nonce,'10.0.0.1','DJ','disco'), /\|disco'$/);
+ assert.equal(lightingCommand('disco',id,nonce,'10.0.0.1','DJ'), `Plugin 930 'disco|${id}|${nonce}|10.0.0.1|DJ|-'`);
+ assert.throws(()=>lightingCommand('disco',id,nonce,'10.0.0.1','DJ','start'));
+ assert.throws(()=>lightingCommand('hello',id,nonce,'10.0.0.1','DJ',"disco'; Go+"));
  assert.throws(()=>lightingCommand('tempo',id,nonce,'10.0.0.1','DJ','226'));
  const value=['djbridge1',nonce,'hello','gaslight-club-v1','Gaslight_Club_Live','CWXT-E9A9VF8LTU','-','-',0,1,1,1,0].join('|');
  const packet=Buffer.concat([oscString('/djbridge/status'),oscString(',s'),oscString(value)]);
@@ -209,6 +213,72 @@ test('Stop during the Early Clean compatibility check prevents the pending scene
  assert.deepEqual(sent,['hello','stop']);
 });
 
+function discoBooth() {
+ const c = new LightingController({connectors:{start:async()=>{},stop:async()=>{},currentTrackKey:()=> 'track-1'},onStatus:()=>{}});
+ c.current = {...c.getStatus(),enabled:true,state:'ready',address:'10.10.1.241',disco:'ready'};
+ c.network = {address:'10.10.1.79'}; c.owned = true;
+ const sent = [];
+ const results = {hello:'disco_ready',disco:'disco_active',start:'resumed',stop:'stopped',white:'white',early_clean:'early_clean',heartbeat:'heartbeat'};
+ c.request = async (op,_,__,payload) => {
+   sent.push([op,payload]);
+   return {result:payload==='early_clean'?'early_clean_ready':results[op],owner:c.ownerId,opening:results[op]==='started',timer:true,colors:true,leaseSeconds:12};
+ };
+ return {c,sent,results};
+}
+test('Disco Ball requires control, probes capability and never wakes idle or incompatible booths', async ()=>{
+ const {c,sent,results}=discoBooth();
+ c.current.enabled=false; await assert.rejects(c.startClub('disco'), /Connect lighting/);
+ c.current.enabled=true; c.owned=false; await assert.rejects(c.startClub('disco'), /acquire control/);
+ assert.deepEqual(sent,[]);
+ c.owned=true; results.hello='hello'; await assert.rejects(c.startClub('disco'), /Install the Disco Ball/);
+ assert.deepEqual(sent,[['hello','disco']]);
+ results.hello='disco_ready';
+ for (const [result,pattern] of [['disco_idle', /Start Club Night/],['busy_start', /opening/],['control_error', /could not confirm/]]) {
+   results.disco=result; await assert.rejects(c.startClub('disco'),pattern); assert.notEqual(c.getStatus().disco,'active');
+ }
+ assert.ok(sent.every(([op])=>op==='hello'||op==='disco'));
+});
+test('Disco Ball is idempotent and Start defers to the console about resuming or opening',async()=>{
+ const {c,sent,results}=discoBooth();
+ assert.equal((await c.startClub('disco')).disco,'active');
+ results.hello='disco_active'; await c.startClub('disco');
+ assert.deepEqual(sent.map(([op])=>op),['hello','disco','hello']);
+ c.current.disco=null; // A reconnect can hide the active hold until the next probe.
+ const resumed=await c.startClub();
+ assert.equal(resumed.opening,false);assert.equal(resumed.disco,'ready');assert.equal(c.openingTrack,null);
+ results.start='started';const started=await c.startClub();
+ assert.equal(started.opening,true);assert.equal(c.openingTrack,'track-1');
+ assert.deepEqual(sent.slice(-2).map(([op])=>op),['start','start']);
+});
+test('Stop interrupts the Disco Ball probe, and scene changes clear the hold',async()=>{
+ const {c,sent}=discoBooth();
+ for(const action of ['white','early_clean','stop']) {
+   await c.startClub('disco');
+   const state = action==='early_clean'?await c.startClub(action):await c.control(action);
+   assert.equal(state.disco,'ready');
+ }
+ const send=c.request; let resolve;
+ c.request=(op,...args)=>op==='hello'?new Promise(r=>{resolve=r;}):send(op,...args);
+ sent.length=0;
+ const hold=c.startClub('disco');
+ await assert.rejects(c.startClub('disco'),/still finishing/);
+ await c.control('stop');resolve({result:'disco_ready',owner:c.ownerId});
+ await assert.rejects(hold,/superseded/);
+ assert.deepEqual(sent.map(([op])=>op),['stop']);
+});
+test('An owned heartbeat recovers Disco Ball status and late reports never override Stop',async()=>{
+ const {c,sent,results}=discoBooth();
+ c.current.disco=null; results.hello='disco_active'; await c.tick(); await Promise.resolve();
+ assert.equal(c.getStatus().disco,'active');
+ assert.deepEqual(sent.map(([op])=>op),['heartbeat','hello']);
+ const send=c.request; let resolve;
+ c.request=(op,...args)=>op==='hello'?new Promise(r=>{resolve=r;}):send(op,...args);
+ await c.tick(); await c.control('stop');
+ resolve({result:'disco_active',owner:c.ownerId}); await Promise.resolve();
+ assert.equal(c.getStatus().disco,'ready');
+ c.request=send;results.hello='hello';await c.tick();await Promise.resolve();
+ assert.equal(c.getStatus().state,'ready');assert.equal(c.getStatus().disco,'unavailable');
+});
 test('Early Clean enables tempo input from Off and returns it to Off if the booth lacks the scene', async ()=>{
  for (const supported of [true,false]) {
   const c=new LightingController({connectors:{start:async()=>{},stop:async()=>{}},onStatus:()=>{}});

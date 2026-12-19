@@ -48,12 +48,24 @@
     el('lighting-state').textContent = names[s.state] || s.state;
     el('lighting-state').className = 'status-badge ' + (s.state === 'ready' ? 'connected' : 'idle');
     const lines = [];
+    const discoActive = s.state === 'ready' && s.disco === 'active';
+    const discoMessage = discoActive ? 'Disco Ball is on. Start Club Night resumes the previous movement without the opening.'
+      : s.state === 'ready' && s.disco === 'unavailable' ? 'Disco Ball needs the updated booth MA show.' : '';
+    const discoStatus = el('lighting-disco-status');
+    if (discoStatus.textContent !== discoMessage) discoStatus.textContent = discoMessage;
     if (!s.enabled) lines.push('Off. No lighting connectors running.');
     if (s.address) lines.push('MA: ' + s.address);
     if (s.state === 'standby') lines.push('Controlled by ' + (s.owner || 'another DJ') + '. Waiting for handoff.');
     if (s.state === 'migration') lines.push('Standalone helpers found. Use Bridge connectors after the booth setup is verified; backups are kept.');
     if (s.state === 'ready') {
       lines.push(s.bpm ? s.bpm.toFixed(1) + ' BPM · ' + s.tempoSource : 'Waiting for fresh A9 / CDJ tempo');
+      for (const d of s.deckReadout || []) {
+        const fader = s.a9USB && d.fader != null ? Math.round(100 * d.fader / 127) + '%' : 'unknown';
+        const air = !s.a9Fresh || d.onAir == null ? 'Air unknown' : d.onAir ? 'On air' : 'Off air';
+        const deck = d.playing == null ? 'unknown' :
+          (d.playing ? 'playing' : 'idle') + (d.identified ? ' · ID OK' : ' · ID unknown');
+        lines.push('CH ' + d.channel + ' · Fader ' + fader + ' · ' + air + ' · CDJ ' + d.player + ' ' + deck);
+      }
       if (s.opening) lines.push('30-second opening: movers only, white phased pulses and wide slow movement. Normal club automation follows.');
       lines.push('Track colors: ' + (s.colors ? 'On' : 'Manual') + ' · Rotation: ' + (s.timer ? 'On' : 'Off'));
       if (s.lastTrack) lines.push('Last track change: ' + s.lastTrack);
@@ -62,6 +74,10 @@
     el('lighting-detail').textContent = lines.join('\n');
     el('lighting-remote').disabled = pending || !s.address;
     el('lighting-start').disabled = pending || (s.enabled && s.state !== 'ready');
+    el('lighting-start').textContent = discoActive ? 'Start Club Night · Resume' : 'Start Club Night';
+    el('lighting-disco').disabled = pending || !s.enabled || s.state !== 'ready' || s.opening || s.disco !== 'ready';
+    el('lighting-disco').textContent = discoActive ? 'Disco Ball · On' : 'Disco Ball';
+    el('lighting-disco').className = discoActive ? 'btn secondary active' : 'btn secondary';
     el('lighting-early-clean').disabled = el('lighting-start').disabled;
     el('lighting-stop').disabled = s.enabled && s.state === 'standby';
     el('lighting-fog').disabled = pending || (s.enabled && !['ready', 'migration'].includes(s.state));
@@ -103,6 +119,7 @@
   el('lighting-enabled').addEventListener('change', function () { const enabled = this.checked; action(() => bridge.setLightingEnabled(enabled)); });
   el('lighting-find').addEventListener('click', () => action(() => bridge.findLighting(el('lighting-address').value)));
   el('lighting-start').addEventListener('click', () => action(() => bridge.startClubNight()));
+  el('lighting-disco').addEventListener('click', () => action(() => bridge.discoBall()));
   el('lighting-stop').addEventListener('click', () => action(() => bridge.stopClubShow(), true));
   el('lighting-fog').addEventListener('click', () => action(() => bridge.fogBurst(), false, 'Booth accepted the 30s burst.'));
   el('lighting-early-clean').addEventListener('click', () => action(() => bridge.startEarlyClean(), false, 'Booth started Early Clean.'));

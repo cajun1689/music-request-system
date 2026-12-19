@@ -38,9 +38,10 @@ test('only a distinct private unicast destination on the selected subnet is allo
   for (const address of ['10.10.1.64', '10.10.1.127', '10.10.1.128']) assert.ok(!validVisualAddress(address, small));
 });
 
-function fixture(t) {
+function fixture(t, lookup) {
   const f = { clock: 0, lease, sockets: [], frames: [], statuses: [] };
   const sender = new VisualsSender({
+    lookup,
     lease: () => f.lease,
     now: () => f.clock,
     onStatus: status => f.statuses.push(status),
@@ -96,6 +97,60 @@ test('off by default, explicit address, heartbeat, coalesced EQ, repeat counters
   assert.equal(f.frames.length, 4);
   assert.ok(f.sockets[0].closed);
   assert.equal(f.sender.interval, null);
+});
+
+test('Track count sent follows completed DJ frames, never queued, failed or older sends', t => {
+  const f = fixture(t), pending = [];
+  const detail = () => f.sender.getStatus().detail;
+  f.sender.start(pc);
+  assert.match(detail(), /Track count sent 0\./);
+  f.sockets[0].send = (_packet, _port, _address, done) => pending.push(done);
+  f.lease = { ...lease, track: 1 };
+  f.step(50);
+  f.lease.track = 2;
+  f.step(100);
+  assert.match(detail(), /Track count sent 0\./);
+  f.lease.track = 3;
+  pending[1](null);
+  pending[0](null);
+  assert.match(detail(), /Track count sent 2\./);
+  f.step(150);
+  pending[2](new Error('send failed'));
+  assert.equal(f.sender.getStatus().state, 'error');
+  assert.doesNotMatch(detail(), /Track count sent/);
+});
+
+test('receiver address changes discard the previous count and pending callbacks on the same socket', async t => {
+  const mac = '04:12:bc:de:45:67', next = '10.10.1.98';
+  const f = fixture(t, ip => '? (' + ip + ') at 4:12:bc:de:45:67 on en0 ifscope [ethernet]');
+  f.sender.start('', mac);
+  let nonce;
+  const pending = [];
+  f.sockets[0].send = (packet, _port, _address, done) => {
+    if (packet[0] === 47) return pending.push(done);
+    nonce = packet.toString().split('|')[1]; done(null);
+  };
+  async function verify(ip) {
+    const beacon = 'FNMVIS1|' + ip + '|' + mac;
+    await f.sender.onBoothBeacon(Buffer.from(beacon), ip, 9160);
+    await f.sender.onBoothBeacon(Buffer.from(beacon + '|' + nonce), ip, 9160);
+  }
+  await verify(pc);
+  f.step(50); pending[0](null);
+  assert.match(f.sender.getStatus().detail, /Track count sent 0\./);
+  f.lease = { ...lease, track: 1 };
+  f.step(100);
+  f.clock = 4000;
+  await verify(next);
+  assert.equal(f.sender.getStatus().address, next);
+  assert.doesNotMatch(f.sender.getStatus().detail, /Track count sent/);
+  f.lease.track = 2;
+  f.step(4050); pending[2](null);
+  pending[1](new Error('retired session'));
+  assert.match(f.sender.getStatus().detail, /Track count sent 2\./);
+  assert.equal(f.sockets.length, 1);
+  f.sender.stop();
+  assert.doesNotMatch(f.sender.getStatus().detail, /Track count sent/);
 });
 
 test('loss of ownership stops output, handoff creates a neutral session, network changes disarm', t => {

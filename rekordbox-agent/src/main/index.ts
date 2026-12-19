@@ -1552,6 +1552,10 @@ ipcMain.handle("lighting-start", async () => {
   eqCheck?.stop();
   const state = await lighting.startClub(); setConfig({ lightingEnabled: true }); return state;
 });
+ipcMain.handle("lighting-disco", event => {
+  if (isQuitting || !lighting || event.sender !== mainWindow?.webContents) throw new Error("Lighting is unavailable");
+  return lighting.startClub("disco");
+});
 ipcMain.handle("lighting-early-clean", async () => {
   if (!lighting) throw new Error("Lighting is unavailable");
   eqCheck?.stop();

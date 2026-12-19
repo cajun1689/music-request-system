@@ -29,6 +29,7 @@ try {
     findLighting: function (address) { return ipcRenderer.invoke("lighting-find", address || ""); },
     finishLightingOpening: function () { return ipcRenderer.invoke("lighting-normal"); },
     startClubNight: function () { return ipcRenderer.invoke("lighting-start"); },
+    discoBall: function () { return ipcRenderer.invoke("lighting-disco"); },
     startEarlyClean: function () { return ipcRenderer.invoke("lighting-early-clean"); },
     stopClubShow: function () { return ipcRenderer.invoke("lighting-stop"); },
     fogBurst: function () { return ipcRenderer.invoke("lighting-fog"); },

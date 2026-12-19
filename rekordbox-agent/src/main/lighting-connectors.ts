@@ -4,7 +4,7 @@ import { spawn, ChildProcess } from "child_process";
 import { performance } from "perf_hooks";
 import { createInterface } from "readline";
 import { LightingDJState, buildDJAnnouncement } from "./lighting-djlink";
-import { LightingNetwork, MusicConnectors } from "./lighting-controller";
+import { DeckReadout, LightingNetwork, MusicConnectors } from "./lighting-controller";
 import { privateIPv4 } from "./lighting-protocol";
 import { DjayReader, DjayOnAir, djayRunning } from "./djay-reader";
 import { LightingSeratoReader } from "./lighting-serato";
@@ -17,7 +17,7 @@ interface Options {
   helperPath: string;
   onTempo: (bpm: number) => void;
   onTrack: (source: "cdj" | "serato" | "djay", description: string, key: string) => void;
-  onStatus: (s: { bpm?: number | null; tempoSource?: string | null; a9Fresh?: boolean; a9USB?: boolean; a9NetworkEQ?: boolean; error?: string | null }) => void;
+  onStatus: (s: { bpm?: number | null; tempoSource?: string | null; a9Fresh?: boolean; a9USB?: boolean; a9NetworkEQ?: boolean; deckReadout?: DeckReadout[]; error?: string | null }) => void;
   djaySelected?: () => boolean;
   legacySerato?: () => Promise<{ title: string; artist: string } | null> | { title: string; artist: string } | null;
 }
@@ -141,7 +141,7 @@ export class LightingConnectors implements MusicConnectors {
         child.on("close", () => {
           lines.close(); if (this.child === child) this.child = null;
           if (!current()) return;
-          clearUSB(); this.options.onStatus({ a9USB: false, a9NetworkEQ: false, error: "A9 receiver reconnecting" });
+          clearUSB(); this.options.onStatus({ a9USB: false, a9NetworkEQ: false, deckReadout: undefined, error: "A9 receiver reconnecting" });
           const retry = setTimeout(() => { this.retries.delete(retry); launch(); }, 3000); retry.unref(); this.retries.add(retry);
         });
       };
@@ -164,7 +164,16 @@ export class LightingConnectors implements MusicConnectors {
         const usb = usbTempo !== null && now - usbTempo.at < 3000;
         const bpm = usb ? usbTempo!.bpm : state.tempo(now);
         const source = bpm === null ? null : usb ? "A9 USB" : "Native CDJ";
-        this.options.onStatus({ bpm, tempoSource: source, a9Fresh: snapshot.a9Fresh, a9USB: usbReady(now), a9NetworkEQ,
+        // Show the three signals independently. Playback and tempo can be
+        // valid while a deck reports no usable track ID or the A9 is stale.
+        const deckReadout = ([2, 3] as const).map(channel => {
+          const player = channel - 1;
+          const deck = snapshot.decks.find(d => d.player === player && d.mixerChannel === channel && now - d.updatedAt < 3000);
+          return { channel, player, fader: usbReady(now) ? this.controls.fader(channel) : null,
+            onAir: snapshot.a9Fresh ? snapshot.channels.includes(channel) : null,
+            playing: deck?.playing ?? null, identified: Boolean(deck?.identity) };
+        });
+        this.options.onStatus({ bpm, tempoSource: source, a9Fresh: snapshot.a9Fresh, a9USB: usbReady(now), a9NetworkEQ, deckReadout,
           error: helperError ?? (bpm !== null && bpm > 225 ? "Tempo exceeds MA's 225 BPM limit" : null) });
         if (bpm !== null) this.options.onTempo(bpm);
       }, 500);

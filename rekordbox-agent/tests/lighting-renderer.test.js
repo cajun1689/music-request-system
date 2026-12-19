@@ -6,6 +6,20 @@ function fixture(overrides={}){
  vm.runInNewContext(fs.readFileSync('src/renderer/lighting.js','utf8'),{window:{bridge},document:{getElementById:node}});
  return{node,state,update:s=>update(s),click:id=>node(id).handlers.click()};
 }
+test('club lighting distinguishes silent faders, stale inputs and missing track IDs',()=>{
+ const f=fixture(),text=()=>f.node('lighting-detail').textContent;
+ const status={...f.state,a9USB:true,a9Fresh:true,deckReadout:[
+  {channel:2,player:1,fader:64,onAir:true,playing:true,identified:true},
+  {channel:3,player:2,fader:0,onAir:false,playing:true,identified:false}
+ ]};
+ f.update(status);
+ assert.match(text(),/CH 2 · Fader 50% · On air · CDJ 1 playing · ID OK/);
+ assert.match(text(),/CH 3 · Fader 0% · Off air · CDJ 2 playing · ID unknown/);
+ f.update({...status,a9USB:false,a9Fresh:false,deckReadout:[{channel:2,player:1,fader:null,onAir:null,playing:null}]});
+ assert.match(text(),/CH 2 · Fader unknown · Air unknown · CDJ 1 unknown/);
+ f.update({...status,state:'standby'});
+ assert.doesNotMatch(text(),/Fader|On air|CDJ 1/);
+});
 test('failed operator actions remain visible across background tempo/status updates until the next action',async()=>{
  const f=fixture({startClubNight:async()=>{throw new Error('Native startup check failed');}});await Promise.resolve();await f.click('lighting-start');
  assert.match(f.node('lighting-error').textContent,/startup check failed/);f.update({...f.state,bpm:121});
@@ -37,4 +51,23 @@ test('Early Clean waits for booth confirmation and preserves Stop priority',asyn
  const pending=f.click('lighting-early-clean');await f.click('lighting-stop');finish(f.state);await pending;
  assert.equal(f.node('lighting-action-feedback').textContent,'');
  f.update({...f.state,state:'standby'});assert.equal(f.node('lighting-early-clean').disabled,true);
+});
+test('Disco Ball waits for confirmation, shows Start as Resume, and locks while unavailable',async()=>{
+ let finish, calls=0;
+ const f=fixture({discoBall:()=>{calls++;return new Promise(r=>{finish=r;});}});
+ await Promise.resolve();const disco=f.node('lighting-disco'),start=f.node('lighting-start');
+ for(const state of [{enabled:false},{state:'standby'},{opening:true},{disco:'unavailable'},{disco:null}]) {
+   f.update({...f.state,disco:'ready',...state});assert.equal(disco.disabled,true);
+ }
+ f.update({...f.state,disco:'ready'});assert.equal(disco.disabled,false);
+ const hold=f.click('lighting-disco');await f.click('lighting-disco');
+ assert.equal(calls,1);assert.equal(disco.disabled,true);assert.equal(start.disabled,true);
+ assert.equal(f.node('lighting-stop').disabled,false);assert.equal(disco.textContent,'Disco Ball');
+ finish({...f.state,disco:'active'});await hold;
+ assert.equal(disco.disabled,true);assert.match(disco.textContent,/On/);assert.match(start.textContent,/Resume/);
+ assert.match(f.node('lighting-disco-status').textContent,/previous movement/);
+ await f.click('lighting-start');assert.equal(start.textContent,'Start Club Night');
+ f.update({...f.state,disco:'ready'});
+ const pending=f.click('lighting-disco');await f.click('lighting-stop');finish({...f.state,disco:'active'});await pending;
+ assert.equal(disco.textContent,'Disco Ball');assert.equal(start.textContent,'Start Club Night');
 });

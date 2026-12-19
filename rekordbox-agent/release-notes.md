@@ -1,9 +1,9 @@
-DJ Bridge 1.14.9 for Mac
+DJ Bridge 1.14.10 for Mac
 
-- Club visuals can now follow a Windows receiver when its IP changes. Install the matching receiver on the PC, configure its wired MAC and allowed DJ adapters in BoothLan.ini, then save the PC's Ethernet MAC under Follow IP changes by MAC in DJ Bridge.
-- Bridge checks the receiver's reply and its local network entry before saving a new IP. If it loses contact, it pauses cues and looks for the PC again. Reconnecting starts from the current track count so it won't advance the playlist for a missed mix.
-- Bridge also watches for an IP change on the selected Mac adapter. If macOS hides a hardware address, you can select the interface by name.
+- **Disco Ball** aims the 12 saved movers at the ball with a two-second fade. The other lights keep their colors and brightness. Use it after the white opening while the movers are running.
+- **Start Club Night · Resume** releases the aim and brings back the previous movement. Automatic rotation resumes if it was running. A normal start still plays the white opening.
+- USB-stick playback can now identify a handoff when a CDJ sends no library ID. The lighting panel shows deck playback, A9 on-air status and the last known channel 2 and 3 fader readings. Club visuals shows the track count sent to the receiver.
 
-Use this on a trusted local booth network that allows devices to communicate and receive local broadcasts. MAC checks do not authenticate a device cryptographically. Existing manual IP setups still work. Sending starts off on launch.
+**Gaslight booth setup** — The Mac update includes Install DJ Bridge Disco Ball.xml in Contents/Resources/lighting. The booth operator must install it once on the matching stopped grandMA3 show. Read the included README first. The button stays unavailable until the console reports the saved position. Updating the Mac leaves the console alone.
 
-If an older copy reports a missing app-update.yml, install the signed DMG between sets to restore automatic update checks.
+Update between sets. Recheck Music connectors and Send visuals data after restarting.

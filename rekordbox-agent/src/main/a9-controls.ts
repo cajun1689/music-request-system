@@ -33,6 +33,12 @@ export class A9Input {
 
   constructor(private notify?: (value: A9Controls) => void) {}
 
+  // Read the last trusted USB fader positions without changing the FX mix.
+  fader(channel: 2 | 3): number | null {
+    const value = channel === 2 ? this.left.fader : this.right.fader;
+    return value < 0 ? null : value;
+  }
+
   /** Each complete MIDI message is [status, control/note, value]. */
   receive(messages: unknown, air: Air): void {
     if (!this.notify || !Array.isArray(messages) || messages.length > 128) return;

@@ -117,16 +117,42 @@ test('existing listeners gate EQ on air, prioritize USB, and never use cached LA
   const poll = t => {now=t;timers.get(500)();return values.at(-1);};
   at(0,50001,flags); sample(100); sample(300); usb(false);
   assert.deepEqual(poll(500),left); assert.equal(status.a9NetworkEQ,true);
+  assert.deepEqual(status.deckReadout, [
+    { channel:2, player:1, fader:null, onAir:true, playing:null, identified:false },
+    { channel:3, player:2, fader:null, onAir:false, playing:null, identified:false }
+  ]);
   flags[37]=0; at(600,50001,flags); assert.deepEqual(values.at(-1),dry);
   flags[37]=1; at(700,50001,flags); assert.deepEqual(values.at(-1),left);
   usb(true); assert.deepEqual(values.at(-1),dry);
-  msg({type:'a9',messages:[[176,9,12]]});
+  msg({type:'a9',messages:[[176,9,12],[176,18,127],[176,19,0]]});
+  const cdj = packet(212,10);
+  cdj.write('CDJ-3000X',11); cdj[33]=cdj[40]=1; cdj[41]=2; cdj[42]=1;
+  cdj.writeUInt32BE(6060,44); cdj[123]=3; cdj[137]=64;
+  at(750,50002,cdj);
+  cdj[33]=cdj[40]=2; cdj[41]=19; cdj[42]=8;
+  at(760,50002,cdj);
   sample(800); sample(1000);
   assert.deepEqual(poll(1050),{...dry,low:12}); assert.equal(status.a9NetworkEQ,false);
+  // CH2 endpoint alone is ambiguous. CH3 zero is a known closed fader.
+  assert.deepEqual(status.deckReadout, [
+    { channel:2, player:1, fader:null, onAir:true, playing:true, identified:true },
+    { channel:3, player:2, fader:0, onAir:false, playing:true, identified:false }
+  ]);
+  msg({type:'a9',messages:[[176,18,64],[176,19,127]]});
+  poll(1100);
+  assert.deepEqual(status.deckReadout.map(d=>d.fader),[64,127]);
   usb(false); assert.deepEqual(values.at(-1),dry);
   sample(1200); assert.deepEqual(poll(1300),dry);
+  assert.deepEqual(status.deckReadout.map(d=>d.fader),[null,null]);
   sample(1400); assert.deepEqual(poll(1500),left);
   assert.deepEqual(poll(2400),dry); assert.equal(status.a9NetworkEQ,false);
   const controller = new LightingController({ connectors:c, onStatus(){} });
   assert.equal(controller.getStatus().a9NetworkEQ,false);
+  Object.assign(controller.current,{state:'ready',enabled:true});
+  controller.owned=true;
+  controller.musicStatus(status);
+  assert.deepEqual(controller.getStatus().deckReadout,status.deckReadout);
+  poll(3760);
+  assert.ok(status.deckReadout.every(d=>d.onAir===null && d.playing===null && !d.identified));
+  assert.equal((await controller.disable()).deckReadout,undefined);
 });

@@ -17,6 +17,10 @@ function object(s)
  return objects[s]
 end
 function ObjectList(s)return{object(s)}end
+object('Sequence 121').Get=function(self,key)
+ assert(key=='CurrentCue')
+ return self.cue and 'Sequence 121.'..self.cue
+end
 hostname='CWXT-E9A9VF8LTU'
 root={ManetSocket={Showfile='Gaslight_Club_Live',Get=function(_,k)return hostname end}}
 function Root()return root end
@@ -29,7 +33,8 @@ function Cmd(s)
  local id,v=s:match('^FaderMaster Sequence (%d+) At ([%d.]+)$');if id then object('Sequence '..id).master=tonumber(v)end
  v=s:match('^FaderMaster Master 2.1 At ([%d.]+)$');if v then object('Master 2.1').master=tonumber(v)end
  id,v=s:match('^FaderTemp Sequence (%d+) At ([%d.]+)$');if id then object('Sequence '..id).temp=tonumber(v)end
- id=s:match('^Goto Cue 1 Sequence (%d+)$');if id then object('Sequence '..id).active=true end
+ local target,sequence=s:match('^Goto Cue (%d+) Sequence (%d+)$')
+ if sequence then local q=object('Sequence '..sequence);q.active=true;q.cue=tonumber(target)end
  id=s:match('^Off Sequence (%d+)$');if id then object('Sequence '..id).active=false end
  local first,last=s:match('^Off Sequence (%d+) Thru (%d+)$');if first then for n=tonumber(first),tonumber(last)do object('Sequence '..n).active=false end end
  first,last,v=s:match('^FaderTemp Sequence (%d+) Thru (%d+) At ([%d.]+)$');if first then for n=tonumber(first),tonumber(last)do object('Sequence '..n).temp=tonumber(v)end end
@@ -79,6 +84,33 @@ test('MA Lua runs a 30-second movers-only white opening, ignores song changes du
  local starts=0;local whites=0;for _,c in ipairs(commands)do if c=='Go+ Macro 3701'then starts=starts+1 end;if c=="Plugin 901 '121:12'"then whites=whites+1 end end
  assert(starts==1 and whites==1)
  advance(400);local starts2=0;for _,c in ipairs(commands)do if c=='Go+ Macro 3701'then starts2=starts2+1 end end;assert(starts2==1)
+`));
+test('the deferred fader pass cannot advance Clean White to the next color',()=>run(`
+ local palette=object('Sequence 121')
+ local original=Cmd
+ function Cmd(s)
+  local result=original(s)
+  -- On the XT, a second Temp activation advanced the already playing color cue.
+  if s=='FaderTemp Sequence 121 At 100' and palette.active then
+   Timer(function()palette.cue=palette.cue+1 end,.1,1)
+  end
+  return result
+ end
+ request('claim',owner,string.rep('1',32));request('start',owner,string.rep('2',32))
+ advance(.5);assert(palette.active and palette.cue==12)
+ advance(1.2);assert(lastReply:find('|started|',1,true) and palette.cue==12)
+ advance(31);assert(palette.cue==12 and not object('Sequence 160').active)
+ advance(32);assert(object('Sequence 160').active)
+`));
+for (const [fault, change] of [
+ ['wrong palette', "object('Sequence 121').cue=13"],
+ ['inactive white palette', "object('Sequence 121').active=false"],
+ ['active color flow', "object('Sequence 122').active=true"]
+]) test('opening rejects '+fault+' and leaves the rotation off',()=>run(`
+ request('claim',owner,string.rep('1',32));request('start',owner,string.rep('2',32))
+ advance(1); ${change}
+ advance(1.2);assert(lastReply:find('|start_check_failed|',1,true))
+ advance(32);assert(not object('Sequence 160').active)
 `));
 test('MA Lua ignores foreign show/station and malformed commands without output',()=>run(`
  root.ManetSocket.Showfile='Band Show';request('claim',owner,string.rep('1',32));assert(#commands==0)
@@ -235,3 +267,154 @@ test('Stop supersedes a remote Early Clean during its fade and cancels its pendi
  advance(5);assert(not object('Sequence 697').active and object('Master 2.1').master==0)
  request('early_clean',owner,n);assert(lastReply:find('|early_clean_cancelled|',1,true))
 `));
+
+// A manually adjusted look, different from rotation cue 7. Replaying that
+// look's selectors on return would overwrite the actual movement on stage.
+const discoRig = rig+`
+ os.time=function()return 60 end
+ local aim=object('Sequence 696');aim.Name='DJ DISCO BALL - AIM'
+ object('Sequence 696 Cue 1')
+ local rotation=object('Sequence 160')
+ rotation.active=true;rotation.cue=7;rotation.Note='0|7'
+ local movement={[101]={17,42},[102]={14,78},[103]={16,53}}
+ local function current(id)
+  local s=object('Sequence '..id)
+  s.Get=function(self,key)
+   assert(key=='CurrentCue')
+   return self.cue and 'Sequence '..id..'.'..self.cue
+  end
+  return s
+ end
+ current(160)
+ for id,settings in pairs(movement)do
+  local s=current(id);s.active=true;s.cue=settings[1];s.temp=settings[2]
+ end
+ local function unchanged()
+  for id,settings in pairs(movement)do
+   local s=object('Sequence '..id)
+   assert(s.active and s.cue==settings[1] and s.temp==settings[2],'Movement changed on '..id)
+  end
+  for _,command in ipairs(commands)do
+   assert(not command:match("^Plugin 901 '10[123]:") and not command:match('^Off Sequence 10[123]'),command)
+   assert(command~='Go+ Macro 3701' and command~="Plugin 901 '121:12'",command)
+  end
+ end
+ local function calls(name)
+  local count=0;for _,c in ipairs(commands)do if c==name then count=count+1 end end;return count
+ end
+ local function expect(op,key,result,who,payload)
+  lastReply=''
+  request(op,who or owner,string.rep(key,32),payload)
+  advance(now+.5)
+  assert(lastReply:find('|'..result..'|',1,true),op..' expected '..result..', got '..lastReply)
+ end
+`;
+test('Disco Ball holds rotation, keeps the actual movement and resumes once without replaying the opening',()=>run(discoRig+`
+ local n=#commands
+ expect('hello','2','disco_ready',owner,'disco')
+ expect('disco','3','not_owner',other)
+ assert(#commands==n+2 and not aim.active and rotation.active)
+ expect('disco','4','disco_active')
+ expect('disco','4','disco_active')
+ expect('disco','a','disco_active')
+ expect('hello','5','disco_active',owner,'disco')
+ assert(aim.active and not rotation.active);unchanged()
+ assert(calls('Off Sequence 160')==1 and calls('Goto Cue 1 Sequence 696')==1)
+ expect('start','6','not_owner',other)
+ assert(aim.active and not rotation.active)
+ -- Check the one-shot guard at dispatch, before the real Plugin 905 would consume it.
+ local original=Cmd
+ function Cmd(s)
+  if s=='Goto Cue 7 Sequence 160'then
+   local expiry=object('Plugin 905').Note:match('^retime|7|([%d.]+)$')
+   assert(expiry and tonumber(expiry)>=Time(),'Rotation would replace the previous movement')
+  end
+  return original(s)
+ end
+ expect('start','7','resumed')
+ expect('start','7','resumed')
+ expect('hello','8','disco_ready',owner,'disco')
+ advance(40)
+ assert(not aim.active and rotation.active and rotation.cue==7)
+ assert(calls('Off Sequence 696')==1 and calls('Goto Cue 7 Sequence 160')==1)
+ unchanged()
+`));
+test('Manual Start after Disco Ball leaves disabled rotation off',()=>run(discoRig+`
+ rotation.active=false
+ object('Sequence 101').active=false;object('Sequence 102').temp=0
+ expect('disco','2','disco_active');assert(aim.active)
+ bridge(nil,'manual_start');advance(2)
+ assert(not aim.active and not rotation.active and calls('Goto Cue 7 Sequence 160')==0)
+ assert(not object('Sequence 101').active and object('Sequence 102').temp==0)
+ assert(object('Sequence 103').cue==16 and object('Sequence 103').temp==53)
+ assert(calls('Go+ Macro 3701')==0)
+`));
+for(const [condition,setup] of [
+ ['a quick change in progress', "object('Plugin 908').Note='busy|10'"],
+ ['an unsettled rotation', "rotation.Note='59|7'"],
+ ['an unknown timer cue', 'rotation.cue=nil'],
+ ['an independently running aim', 'aim.active=true']
+]) test('Disco Ball leaves the operator in control during '+condition,()=>run(discoRig+`
+ ${setup}
+ local n=#commands;local wasActive=aim.active
+ expect('disco','2','control_error')
+ assert(#commands==n+1 and aim.active==wasActive and rotation.active);unchanged()
+`));
+test('Failed Disco Ball playback restores rotation and clears the pending return',()=>run(discoRig+`
+ local original=Cmd
+ function Cmd(s)
+  if s=='Goto Cue 1 Sequence 696'then return 'Failed' end
+  return original(s)
+ end
+ expect('disco','2','control_error')
+ expect('hello','3','disco_ready',owner,'disco')
+ assert(not aim.active and rotation.active and rotation.cue==7)
+ assert(calls('Goto Cue 7 Sequence 160')==1);unchanged()
+`));
+test('Returning from Disco Ball respects a blackout and keeps rotation off',()=>run(discoRig+`
+ expect('disco','2','disco_active')
+ object('Master 2.1').master=0
+ expect('start','3','resumed')
+ assert(not aim.active and not rotation.active and object('Master 2.1').master==0)
+ assert(calls('Goto Cue 7 Sequence 160')==0);unchanged()
+`));
+for(const [condition,setup] of [
+ ['unrelated sequence in slot 696', "aim.Name='OTHER'"],
+ ['missing sequence', "local old=ObjectList;function ObjectList(s)if s=='Sequence 696'then return{}end;return old(s)end"],
+ ['missing focus cue', "local old=ObjectList;function ObjectList(s)if s=='Sequence 696 Cue 1'then return{}end;return old(s)end"]
+]) test('Disco Ball refuses '+condition+' without changing the show',()=>run(discoRig+`
+ ${setup}
+ local n=#commands
+ expect('hello','2','disco_unavailable',owner,'disco')
+ expect('disco','3','disco_unavailable')
+ assert(#commands==n+2 and not aim.active and rotation.active);unchanged()
+`));
+for(const [condition,setup] of [
+ ['blackout', "object('Master 2.1').master=0"],
+ ['Early Clean active', "object('Sequence 697').active=true"],
+ ['no running movers', "for id=101,103 do object('Sequence '..id).active=false end"],
+ ['zero movement depth', "for id=101,103 do object('Sequence '..id).temp=0 end"]
+]) test('Disco Ball leaves '+condition+' untouched',()=>run(discoRig+`
+ ${setup}
+ local n=#commands;local gm=object('Master 2.1').master
+ expect('disco','2','disco_idle')
+ assert(#commands==n+1 and not aim.active and rotation.active and object('Master 2.1').master==gm)
+`));
+test('Disco Ball cannot interrupt the opening or its normal handoff',()=>run(discoRig+`
+ request('start',owner,string.rep('2',32))
+ advance(1.5);assert(lastReply:find('|started|',1,true))
+ expect('disco','3','busy_start')
+ assert(not aim.active and not rotation.active and object('Sequence 121').cue==12)
+ advance(33);assert(rotation.active and calls('Go+ Macro 3701')==1 and not aim.active)
+`));
+for(const [action,result] of [['stop','stopped'],['white','white'],['early_clean','early_clean']])
+ test(action+' clears Disco Ball and discards its pending return',()=>run(discoRig+earlyScene+`
+  expect('disco','2','disco_active')
+  assert(aim.active and not rotation.active)
+  request('${action}',owner,string.rep('3',32));advance(3)
+  assert(lastReply:find('|${result}|',1,true) and not aim.active and not rotation.active)
+  expect('hello','4','disco_ready',owner,'disco')
+  request('start',owner,string.rep('5',32));advance(6)
+  assert(lastReply:find('|started|',1,true) and object('Sequence 121').cue==12)
+  assert(not aim.active and not rotation.active and calls('Goto Cue 7 Sequence 160')==0)
+ `));

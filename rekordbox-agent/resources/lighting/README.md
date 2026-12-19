@@ -2,9 +2,21 @@
 
 This is the offline-tested lighting integration for Gaslight, grandMA3 2.4.2.2. Back up the venue show before installing or updating its native controller. Do not replace a working show with an unverified import.
 
-Version 1.14.3 is distributed through the normal DJ Bridge updater. Lighting remains off by default. Updating the app does not install the booth plugin, change the working legacy helpers or start the venue lights.
+Version 1.14.10 is distributed through the normal DJ Bridge updater. Lighting remains off by default. Updating the app does not install the booth plugin, change the working legacy helpers or start the venue lights.
 
 The bundled **DJ Bridge - Club Lighting Quick Guide.pdf** is the updated one-page visual reference for Start Club Night, Stop Show, White Only, and the wing brightness bank.
+
+## Disco Ball on the Gaslight booth
+
+With **Music connectors** enabled and Club Night moving, press **Disco Ball**. The 12 movers fade into the saved Band position over two seconds. Pan and tilt are the only attributes in the hold. Press **Start Club Night · Resume** to fade back to the previous movement and resume rotation if it was running. A regular Start still runs the white opening. Wait for the opening to finish before using Disco Ball.
+
+### One-time upgrade for the existing Gaslight show
+
+1. Back up the Club show. Schedule this upgrade between shows. Stop playback, set the grand master to zero and check that the programmer and selection are empty. Keep Sequence 696 free.
+2. In Finder, use **Show Package Contents** on DJ Bridge. Copy `Contents/Resources/lighting/Install DJ Bridge Disco Ball.xml` to the grandMA3 plugins directory on the booth XT. Import it into an unused plugin slot and run it once. Leave Plugins 905, 930 and 931 in their existing slots.
+3. The installer checks the booth, patch, movement settings and exact existing controllers. It exports backups, stores only the 24 pan/tilt values in Sequence 696 and updates Plugin 930 with the booth's 5% haze setting. The Band show is untouched. The generic installation below is for a new setup.
+4. Wait for **Disco Ball ready** and confirmation of all 24 axes. If a check fails, review the printed reason and the backup before retrying. The installer leaves the show stopped and does not save it. Review the change, save the Club show and make a new backup.
+5. At soundcheck, verify discovery, a normal opening, Disco Ball, the return to the previous movement and Stop Show. Until the updated booth responds, the Mac keeps Disco Ball unavailable.
 
 ## Everyday use, after booth setup
 

@@ -31,7 +31,7 @@ local function reply(nonce,result,ip)
  local seconds=math.max(0,math.min(12,math.ceil(expires-Time())))
  local colors=o('Plugin 902')and tostring(o('Plugin 902').Note):match('^on|')~=nil
  local value=table.concat({'djbridge1',nonce,result,PROFILE,SHOW,STATION,owner~=''and owner or'-',label,seconds,'1',active(160)and'1'or'0',colors and'1'or'0',opening and'1'or'0'},'|')
- Cmd('SendOSC '..OSC_ROW..' "/djbridge/status,s,'..value..'"')
+ Cmd('SendOSC '..OSC_ROW..' "/djbridge/status,s,'..value..'"') if result=='heartbeat' or result=='released' then pcall(function() local p=o('Plugin 931') if p and p.Name=='FNM Visuals' then local msg=result=='heartbeat' and 'owner:'..ip or 'unowned' Cmd('Plugin 931 '..string.char(39)..msg..string.char(39)) end end) end
 end
 local function command(s)local result=Cmd(s);assert(result=='OK',s..': '..tostring(result))end
 local BURST='TITAN H4 - 30 SECOND BURST'
@@ -101,7 +101,67 @@ local function releaseEarlyClean()
  local h=o('Sequence 697')
  if h and h.Name=='EARLY CLEAN - SHEHDS' and h:HasActivePlayback()then command('Off Sequence 697')end
 end
+-- The tagged playback contains only selective Pan/Tilt and static relative zero.
+-- Keep the phasers beneath it. 905's retime guard suppresses the cue selector on return.
+local held
+local function discoCue()
+ local s=o('Sequence 696')
+ return s and s.Name=='DJ DISCO BALL - AIM' and o('Sequence 696 Cue 1') and s
+end
+local function moving()
+ if o('Master 2.1'):GetFader({token='FaderMaster'})<.1 then return false end
+ for i=101,103 do
+  if active(i) and o('Sequence '..i):GetFader({token='FaderTemp'})>.1 then return true end
+ end
+ return false
+end
+local function releaseAim(resume)
+ local h=held
+ if not h then return end
+ assert(discoCue()==h.seq,'Aim changed')
+ command('Off Sequence 696')
+ if resume and h.cue and moving() and not active(160) then
+  local p=assert(o('Plugin 905'))
+  p.Note='retime|'..h.cue..'|'..string.format('%.3f',Time()+10)
+  command('Goto Cue '..h.cue..' Sequence 160')
+ end
+ held=nil
+end
+local function aim()
+ if starting or opening or pendingEarlyClean then return 'busy_start' end
+ local s=discoCue()
+ if not s then return 'disco_unavailable' end
+ if held then return held.seq==s and 'disco_active' or 'control_error' end
+ if not moving() or active(697) then return 'disco_idle' end
+ if active(696) then return 'control_error' end
+ local q=o('Plugin 908')
+ local busy=q and tonumber(tostring(q.Note):match('^busy|([%d.]+)$'))
+ if busy and Time()<=busy then return 'control_error' end
+ local h={seq=s}
+ if active(160) then
+  local r=o('Sequence 160')
+  local since=tonumber(tostring(r.Note):match('^(%d+)|'))
+  if since and os.time()-since<2 then return 'control_error' end
+  h.cue=tostring(r:Get('CurrentCue')):match('^Sequence 160%.(%d+)$')
+  if not h.cue or not o('Plugin 905') or not o('Sequence 160 Cue '..h.cue) then return 'control_error' end
+ end
+ held=h
+ local ok=pcall(function()
+  if h.cue then command('Off Sequence 160') end
+  command('Goto Cue 1 Sequence 696')
+  assert(active(696))
+ end)
+ if not ok then pcall(releaseAim,true) return 'control_error' end
+ return 'disco_active'
+end
 local function clubstart(nonce,ip,who)
+ if held then
+  local ok=pcall(releaseAim,true)
+  local result=ok and 'resumed' or 'control_error'
+  if nonce then recent[nonce]=result end
+  reply(nonce,result,ip)
+  return
+ end
  local function allowed()
   return showname()==SHOW and station()==STATION and(not who or(owner==who and Time()<expires))
  end
@@ -152,13 +212,13 @@ local function clubstart(nonce,ip,who)
    -- after 901/920 and Macro 5 have finished, then read them on a later frame.
    if success then success=pcall(function()
     command('FaderMaster Sequence 18 At 0');command('Set Sequence 117 Property SpeedScale Div4')
-    for _,x in ipairs({{101,100},{102,100},{103,100},{111,50},{112,65},{113,35},{121,100}})do command('FaderTemp Sequence '..x[1]..' At '..x[2])end
+    for _,x in ipairs({{101,100},{102,100},{103,100},{111,50},{112,65},{113,35}})do command('FaderTemp Sequence '..x[1]..' At '..x[2])end
    end)end
    Timer(function()
    if generation~=mine then return end
    if not allowed()then starting=false;pendingStart=nil;opening=false;reply(nonce,'not_owner',ip);return end
    starting=false
-   local good=success and not active(160)and active(11)and active(101)and active(102)and active(103)and active(111)and active(112)and active(113)and not active(114)and not active(117)
+   local good=success and active(121)and tostring(o('Sequence 121'):Get('CurrentCue'))=='Sequence 121.12'and not active(122)and not active(160)and active(11)and active(101)and active(102)and active(103)and active(111)and active(112)and active(113)and not active(114)and not active(117)
    for id,wanted in pairs({[11]=70,[12]=80,[13]=65,[14]=0,[15]=0,[16]=0,[17]=0,[18]=0})do good=good and level(id,wanted)end
    -- A zero master guarantees blackout even if MA auto-starts a base playback.
    for id=14,18 do good=good and level(id,0)end
@@ -186,6 +246,7 @@ local function utility(action,nonce,ip)
   if nonce then recent[nonce]=result;reply(nonce,result,ip)else Printf('Club control: %s',result)end
  end
  local function clearEffects()
+  releaseAim(false)
   releaseEarlyClean();stopHaze()
   command('Off Sequence 160');command("Plugin 902 'disable'")
   if o('Plugin 940')then command("Plugin 940 'stop'")end
@@ -289,6 +350,9 @@ return function(_,arg)
   local result='hello'
   if payload=='fog' then result=burstSequence() and 'fog_ready' or 'fog_unavailable'
   elseif payload=='early_clean' then result=earlyCleanReady() and 'early_clean_ready' or 'early_clean_unavailable' end
+  if payload=='disco' then
+   result=held and 'disco_active' or discoCue() and 'disco_ready' or 'disco_unavailable'
+  end
   reply(nonce,result,ip);return
  end
  if op=='claim'then
@@ -299,6 +363,10 @@ return function(_,arg)
  if op=='heartbeat'then expires=Time()+12;reply(nonce,'heartbeat',ip)
  elseif op=='release'then owner,label,expires='','-',0;reply(nonce,'released',ip)
  elseif op=='start'then clubstart(nonce,ip,who)
+ elseif op=='disco' and payload=='-' then
+  local ok,result=pcall(aim)
+  recent[nonce]=ok and result or 'control_error'
+  reply(nonce,recent[nonce],ip)
  elseif op=='early_clean' and payload=='-' then
   if not earlyCleanReady()then reply(nonce,'early_clean_unavailable',ip);return end
   if pendingEarlyClean and pendingEarlyClean.nonce==nonce then return end

@@ -24,10 +24,17 @@ export function lightingNetworks(): LightingNetwork[] {
   }
   return result;
 }
+/** Local display only. Track IDs, names and fader positions never enter VisualLease. */
+export interface DeckReadout {
+  channel: 2 | 3; player: number;
+  fader: number | null; onAir: boolean | null;
+  playing: boolean | null; identified: boolean;
+}
 export interface LightingStatus {
   enabled: boolean; state: "off" | "searching" | "standby" | "ready" | "migration" | "error";
   address: string | null; station: string | null; owner: string | null; timer: boolean; colors: boolean;
-  opening: boolean;
+  opening: boolean; disco: "ready" | "active" | "unavailable" | null;
+  deckReadout?: DeckReadout[];
   bpm: number | null; tempoSource: string | null; a9Fresh: boolean; a9USB: boolean; a9NetworkEQ: boolean; lastTrack: string | null; error: string | null;
 }
 /** Only the music lease holder can drive visuals. No track identifiers leave the app. */
@@ -56,7 +63,7 @@ export class LightingController {
   private interval: ReturnType<typeof setInterval> | null = null;
   private pending = new Map<string, { address: string; resolve: (r: LightingReply & { address: string }) => void; reject: (e: Error) => void; timer: ReturnType<typeof setTimeout> }>();
   private network: LightingNetwork | null = null;
-  private current: LightingStatus = { enabled: false, state: "off", address: null, station: null, owner: null, timer: false, colors: false, opening: false, bpm: null, tempoSource: null, a9Fresh: false, a9USB: false, a9NetworkEQ: false, lastTrack: null, error: null };
+  private current: LightingStatus = { enabled: false, state: "off", address: null, station: null, owner: null, timer: false, colors: false, opening: false, disco: null, bpm: null, tempoSource: null, a9Fresh: false, a9USB: false, a9NetworkEQ: false, lastTrack: null, error: null };
   private epoch = 0;
   private busy = false;
   private owned = false;
@@ -67,6 +74,7 @@ export class LightingController {
   private connectorRunning = false;
   private utilityBusy = false;
   private sceneRequest = 0;
+  private scenePending = false;
   private openingTrack: string | null = null;
   private lastTempoAt = 0;
   private lastTrackAt = -Infinity;
@@ -78,7 +86,14 @@ export class LightingController {
     return { network: this.network, consoleAddress: this.current.address, generation: this.visualGeneration,
       track: this.visualTrack, bpm: this.visualBpm };
   }
-  private emit(patch: Partial<LightingStatus> = {}): void { Object.assign(this.current, patch); this.options.onStatus(this.getStatus()); }
+  private emit(patch: Partial<LightingStatus> = {}): void {
+    Object.assign(this.current, patch);
+    if (this.current.state !== "ready") {
+      this.current.disco = null;
+      delete this.current.deckReadout;
+    }
+    this.options.onStatus(this.getStatus());
+  }
   private networks(): LightingNetwork[] { return (this.options.networkInterfaces ?? lightingNetworks)(); }
   private async open(): Promise<void> {
     if (this.socket) return;
@@ -211,6 +226,17 @@ export class LightingController {
       }
       if (this.current.opening && this.openingTrack === null) this.openingTrack = this.options.connectors.currentTrackKey?.() ?? null;
       this.emit({ state: "ready" });
+      // Keep the v1 heartbeat compatible. This optional read must never hold up
+      // lease renewal, interfere with an operator request, or start playback.
+      if (!this.scenePending && !this.utilityBusy) {
+        const scene = this.sceneRequest, network = this.network, address = this.current.address;
+        void this.request("hello", address, network, "disco").then(status => {
+          if (this.epoch !== epoch || scene !== this.sceneRequest || this.network !== network || this.current.address !== address ||
+              !this.owned || this.current.state !== "ready" || status.owner !== this.ownerId) return;
+          const disco = status.result === "disco_active" ? "active" : status.result === "disco_ready" ? "ready" : "unavailable";
+          if (disco !== this.current.disco) this.emit({ disco });
+        }).catch(() => {}); // Refresh on the next successful heartbeat.
+      }
     } catch (error) {
       if (epoch === this.epoch) {
         this.owned = false; await this.stopConnectors(); this.network = null;
@@ -219,23 +245,37 @@ export class LightingController {
     } finally { this.busy = false; }
   }
   async migrated(): Promise<void> { await this.tick(); }
-  async startClub(scene: "start" | "early_clean" = "start"): Promise<LightingStatus> {
-    if (this.utilityBusy) throw new Error("A lighting control is still finishing");
+  async startClub(scene: "start" | "early_clean" | "disco" = "start"): Promise<LightingStatus> {
+    if (this.utilityBusy || this.scenePending) throw new Error("A lighting control is still finishing");
+    if (scene === "disco" && !this.current.enabled) throw new Error("Connect lighting before using Disco Ball.");
     const mine = ++this.sceneRequest;
     const wasEnabled = this.current.enabled;
-    if (!wasEnabled) await this.enable();
-    const epoch = this.epoch;
+    this.scenePending = true;
+    let epoch = this.epoch;
     const assertCurrent = () => {
       if (this.epoch !== epoch || this.sceneRequest !== mine) throw new Error("Lighting action was superseded");
     };
     try {
+      if (!wasEnabled) { await this.enable(); epoch = this.epoch; }
       assertCurrent();
       if (!this.owned || this.current.state !== "ready" || !this.network || !this.current.address) {
         throw new Error("Connect lighting and acquire control before starting the scene");
       }
       const { address } = this.current;
       const network = this.network;
-      if (scene === "early_clean") {
+      if (scene === "disco") {
+        const probe = await this.request("hello", address, network, "disco");
+        assertCurrent();
+        if (!this.owned || this.network !== network || this.current.address !== address || probe.owner !== this.ownerId) {
+          throw new Error("Reconnect to the booth and acquire lighting control first.");
+        }
+        if (probe.result === "disco_active") {
+          this.emit({ disco: "active" });
+          return this.getStatus();
+        }
+        if (probe.result !== "disco_ready") throw new Error("Install the Disco Ball update on the booth MA first.");
+        if (probe.opening) throw new Error("Wait for the opening to finish before using Disco Ball.");
+      } else if (scene === "early_clean") {
         const probe = await this.request("hello", address, network, "early_clean");
         assertCurrent();
         if (probe.result !== "early_clean_ready") throw new Error("Install the Early Clean scene and DJ Bridge update on the booth MA first.");
@@ -243,15 +283,26 @@ export class LightingController {
       const openingTrack = scene === "start" ? this.options.connectors.currentTrackKey?.() ?? null : null;
       const reply = await this.request(scene, address, network);
       assertCurrent();
-      if (reply.result !== (scene === "start" ? "started" : "early_clean")) {
+      if (scene === "disco") {
+        if (reply.result === "disco_idle") throw new Error("Start Club Night and wait for movement before using Disco Ball.");
+        if (reply.result === "busy_start") throw new Error("Wait for the opening to finish before using Disco Ball.");
+        if (reply.result === "disco_unavailable") throw new Error("Check the Disco Ball position on the booth MA.");
+        if (reply.result !== "disco_active" || !this.owned || reply.owner !== this.ownerId || this.network !== network || this.current.address !== address) {
+          throw new Error("The booth could not confirm Disco Ball. Check the MA before trying again.");
+        }
+      } else if (scene === "start" ? !["started", "resumed"].includes(reply.result) : reply.result !== "early_clean") {
         throw new Error(`MA could not start the scene: ${reply.result}`);
       }
-      this.openingTrack = openingTrack;
-      this.emit({ timer: reply.timer, colors: reply.colors, opening: reply.opening });
+      this.openingTrack = reply.result === "started" ? openingTrack : null;
+      const released = reply.result === "resumed" || this.current.disco === "active";
+      this.emit({ timer: reply.timer, colors: reply.colors, opening: reply.opening,
+        disco: scene === "disco" ? "active" : released ? "ready" : this.current.disco });
       return this.getStatus();
     } catch (error) {
       if (scene === "early_clean" && !wasEnabled && this.epoch === epoch && this.sceneRequest === mine) await this.disable();
       throw error;
+    } finally {
+      this.scenePending = false;
     }
   }
   async control(action: "stop" | "white" | "fog"): Promise<LightingStatus> {
@@ -285,7 +336,8 @@ export class LightingController {
       if (reply.result === "fog_master_low") throw new Error("Full fog requires the booth grand master at 100%.");
       if (reply.result !== expected) throw new Error(`MA: ${reply.result}`);
       if (action !== "fog") this.openingTrack = null;
-      this.emit({ timer: reply.timer, colors: reply.colors, opening: reply.opening, error: null });
+      this.emit({ timer: reply.timer, colors: reply.colors, opening: reply.opening, error: null,
+        disco: action !== "fog" && this.current.disco === "active" ? "ready" : this.current.disco });
     } finally {
       if (temporary && epoch === this.epoch) {
         if (claimed && this.network && this.current.address) await this.request("release", this.current.address, this.network).catch(() => null);
@@ -303,7 +355,7 @@ export class LightingController {
     if (reply.result !== "normal") throw new Error(`MA: ${reply.result}`);
     this.emit({ opening: reply.opening, timer: reply.timer, colors: reply.colors }); return this.getStatus();
   }
-  musicStatus(patch: Pick<Partial<LightingStatus>, "bpm" | "tempoSource" | "a9Fresh" | "a9USB" | "a9NetworkEQ" | "lastTrack" | "error">): void {
+  musicStatus(patch: Pick<Partial<LightingStatus>, "bpm" | "tempoSource" | "a9Fresh" | "a9USB" | "a9NetworkEQ" | "deckReadout" | "lastTrack" | "error">): void {
     if (this.current.enabled && this.owned) {
       if (patch.bpm !== undefined) this.visualBpm = patch.bpm;
       this.emit(patch);
