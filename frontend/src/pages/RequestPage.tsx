@@ -79,7 +79,7 @@ export function RequestPage() {
     if (!eventId || !eventData) {
       throw new Error("Event is still loading. Please try again.");
     }
-    if (ladder && !pendingPayment) throw new Error("Choose a tip and a payment method to request a song tonight.");
+    if (ladder && !pendingPayment) throw new Error("Choose a tip and open Venmo to request a song tonight.");
     if (pendingPayment && invalidTip) throw new Error("Check the tip amount before paying.");
     const includeTip = Boolean(tipAmount) && (pendingPayment || (!isGaslight && eventData.accountMode !== "saas"));
     const created = await api.createRequest(eventId, {
@@ -457,6 +457,8 @@ export function RequestPage() {
 
   const { total: genreVoteTotal } = normalizeGenreVotes(eventData);
   const isSaasEvent = eventData.accountMode === "saas";
+  // Keep existing PayPal returns working while new Gaslight checkouts use Venmo only.
+  const showPaypal = !isSaasEvent && !isGaslight;
 
   const energyColor =
     energy < 30 ? "from-blue-500 to-cyan-400" : energy < 60 ? "from-yellow-400 to-orange-400" : "from-orange-500 to-red-500";
@@ -777,63 +779,63 @@ export function RequestPage() {
                     {isGaslight ? "Open Venmo" : "Venmo"}
                   </button>
                 ) : null}
-                <button
-                  type="button"
-                  className="inline-flex items-center gap-1.5 rounded-md bg-[#FFC439] px-3 py-1.5 text-xs font-semibold text-[#003087] disabled:opacity-60"
-                  disabled={submitting || invalidTip || !tipAmount || Number(tipAmount) <= 0}
-                  onClick={() => {
-                    void (async () => {
-                      if (!eventId || !eventData) {
-                        setFeedback("Event is still loading. Please try again.");
-                        return;
-                      }
-                      if (!songTitle.trim() || !artistName.trim()) {
-                        setFeedback("Enter song title and artist before checkout.");
-                        return;
-                      }
-                      if (!tipAmount || Number(tipAmount) <= 0) {
-                        setFeedback("Enter a tip amount before checkout.");
-                        return;
-                      }
-                      const lockedUntil = Number(localStorage.getItem(lockKey) ?? "0");
-                      if (Date.now() < lockedUntil) {
-                        setFeedback("Please wait before sending another request.");
-                        return;
-                      }
+                    {showPaypal && (
+                      <button
+                        type="button"
+                        className="inline-flex items-center gap-1.5 rounded-md bg-[#FFC439] px-3 py-1.5 text-xs font-semibold text-[#003087] disabled:opacity-60"
+                        disabled={submitting || invalidTip || !tipAmount || Number(tipAmount) <= 0}
+                        onClick={() => {
+                          void (async () => {
+                            if (!eventId || !eventData) {
+                              setFeedback("Event is still loading. Please try again.");
+                              return;
+                            }
+                            if (!songTitle.trim() || !artistName.trim()) {
+                              setFeedback("Enter song title and artist before checkout.");
+                              return;
+                            }
+                            if (!tipAmount || Number(tipAmount) <= 0) {
+                              setFeedback("Enter a tip amount before checkout.");
+                              return;
+                            }
+                            const lockedUntil = Number(localStorage.getItem(lockKey) ?? "0");
+                            if (Date.now() < lockedUntil) {
+                              setFeedback("Please wait before sending another request.");
+                              return;
+                            }
 
-                      setSubmitting(true);
-                      try {
-                        const created = await createGuestRequest(true);
-                        const order = await api.createPaypalOrder(
-                          eventId,
-                          created.requestId,
-                          Number(tipAmount),
-                        );
-                        if (order.alreadyPaid) {
-                          setFeedback("This request is already marked paid.");
-                          setSubmitting(false);
-                          return;
-                        }
-                        if (!order.approveUrl) {
-                          throw new Error("Could not start checkout session.");
-                        }
-                        window.location.href = order.approveUrl;
-                      } catch (err) {
-                        setFeedback(`Checkout failed: ${(err as Error).message}`);
-                        setSubmitting(false);
-                      }
-                    })();
-                  }}
-                >
-                  <svg viewBox="0 0 24 24" fill="currentColor" className="h-4 w-4"><path d="M7.076 21.337H2.47a.641.641 0 0 1-.633-.74L4.944.901C5.026.382 5.474 0 5.998 0h7.46c2.57 0 4.578.543 5.69 1.81 1.01 1.15 1.304 2.42 1.012 4.287-.023.143-.047.288-.077.437-.983 5.05-4.349 6.797-8.647 6.797h-2.19c-.524 0-.968.382-1.05.9l-1.12 7.106zm14.146-14.42a3.35 3.35 0 0 0-.607-.541c-.013.076-.026.175-.041.254-.93 4.778-4.005 7.201-9.138 7.201h-2.19a.563.563 0 0 0-.556.479l-1.187 7.527h-.506l-.24 1.516a.56.56 0 0 0 .554.647h3.882c.46 0 .85-.334.922-.788.06-.26.76-4.852.816-5.09a.932.932 0 0 1 .923-.788h.58c3.76 0 6.705-1.528 7.565-5.946.36-1.847.174-3.388-.777-4.471z"/></svg>
-                  PayPal / Card
-                </button>
+                            setSubmitting(true);
+                            try {
+                              const created = await createGuestRequest(true);
+                              const order = await api.createPaypalOrder(
+                                eventId,
+                                created.requestId,
+                                Number(tipAmount),
+                              );
+                              if (order.alreadyPaid) {
+                                setFeedback("This request is already marked paid.");
+                                setSubmitting(false);
+                                return;
+                              }
+                              if (!order.approveUrl) {
+                                throw new Error("Could not start checkout session.");
+                              }
+                              window.location.href = order.approveUrl;
+                            } catch (err) {
+                              setFeedback(`Checkout failed: ${(err as Error).message}`);
+                              setSubmitting(false);
+                            }
+                          })();
+                        }}
+                      >
+                        <svg viewBox="0 0 24 24" fill="currentColor" className="h-4 w-4"><path d="M7.076 21.337H2.47a.641.641 0 0 1-.633-.74L4.944.901C5.026.382 5.474 0 5.998 0h7.46c2.57 0 4.578.543 5.69 1.81 1.01 1.15 1.304 2.42 1.012 4.287-.023.143-.047.288-.077.437-.983 5.05-4.349 6.797-8.647 6.797h-2.19c-.524 0-.968.382-1.05.9l-1.12 7.106zm14.146-14.42a3.35 3.35 0 0 0-.607-.541c-.013.076-.026.175-.041.254-.93 4.778-4.005 7.201-9.138 7.201h-2.19a.563.563 0 0 0-.556.479l-1.187 7.527h-.506l-.24 1.516a.56.56 0 0 0 .554.647h3.882c.46 0 .85-.334.922-.788.06-.26.76-4.852.816-5.09a.932.932 0 0 1 .923-.788h.58c3.76 0 6.705-1.528 7.565-5.946.36-1.847.174-3.388-.777-4.471z"/></svg>
+                        PayPal / Card
+                      </button>
+                    )}
                   </>
                 )}
               </div>
-              {isGaslight ? (
-                <p className="mt-2 text-xs text-indigo-100">PayPal / Card also submits your request. Finish checkout there for automatic verification.</p>
-              ) : (
+              {(isSaasEvent || showPaypal) && (
                 <p className="mt-2 text-[11px] text-indigo-100/70">
                   {isSaasEvent
                     ? STRIPE_ENABLED
