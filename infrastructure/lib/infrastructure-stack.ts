@@ -586,6 +586,7 @@ export class InfrastructureStack extends Stack {
 
     eventsTable.grantReadData(listEventsFn);
     eventsTable.grantReadWriteData(getEventFn);
+    usageCountersTable.grantReadData(getEventFn);
     eventsTable.grantReadData(getEventBySlugFn);
     eventsTable.grantReadWriteData(createEventFn);
     eventsTable.grantReadWriteData(updateEventFn);
@@ -599,14 +600,17 @@ export class InfrastructureStack extends Stack {
     eventsTable.grantReadData(getRequestsFn);
     bridgeDevicesTable.grantReadWriteData(getRequestsFn);
     requestsTable.grantReadWriteData(updateRequestFn);
+    usageCountersTable.grantReadWriteData(updateRequestFn);
     requestsTable.grantReadWriteData(resetRequestsFn);
     requestsTable.grantReadWriteData(detectPlayedFn);
     requestsTable.grantReadWriteData(autoDetectPlayedFn);
     requestsTable.grantReadWriteData(createPaypalOrderFn);
     eventsTable.grantReadData(createPaypalOrderFn);
     requestsTable.grantReadWriteData(capturePaypalOrderFn);
+    usageCountersTable.grantReadWriteData(capturePaypalOrderFn);
     eventsTable.grantReadData(capturePaypalOrderFn);
     requestsTable.grantReadWriteData(paypalWebhookFn);
+    usageCountersTable.grantReadWriteData(paypalWebhookFn);
     eventsTable.grantReadWriteData(autoDetectPlayedFn);
     eventsTable.grantReadWriteData(pushTrackFn);
     requestsTable.grantReadWriteData(pushTrackFn);

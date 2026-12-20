@@ -147,6 +147,7 @@ export interface TickerPromotion {
 
 export interface EventRecord {
   eventId: string;
+  tipLadder?: { night: string; name: string; minimumCents: number };
   accountMode?: AccountMode;
   organizationId?: string;
   name: string;
@@ -186,6 +187,7 @@ export interface EventRecord {
 export interface RequestRecord {
   eventId: string;
   requestId: string;
+  holidayNight?: string;
   songTitle: string;
   artistName: string;
   requesterName?: string;

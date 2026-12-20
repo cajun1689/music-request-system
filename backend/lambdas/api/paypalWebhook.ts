@@ -1,6 +1,9 @@
 import { GetCommand, UpdateCommand } from "@aws-sdk/lib-dynamodb";
 import type { APIGatewayProxyHandlerV2 } from "aws-lambda";
+import { GASLIGHT_EVENT_ID, LadderConflict } from "../shared/gaslightLadder";
+import type { RequestRecord } from "../shared/types";
 import { docClient, env, json } from "../shared/utils";
+import { verifyHolidayPaypalCapture } from "./capturePaypalOrder";
 
 function paypalApiBase() {
   return env.paypalEnvironment === "live"
@@ -106,7 +109,7 @@ type PayPalWebhookEvent = {
   event_type?: string;
   resource?: {
     id?: string;
-    amount?: { value?: string };
+    amount?: { value?: string; currency_code?: string };
     supplementary_data?: {
       related_ids?: {
         order_id?: string;
@@ -154,14 +157,22 @@ export const handler: APIGatewayProxyHandlerV2 = async (event) => {
       new GetCommand({
         TableName: env.requestsTableName,
         Key: { eventId, requestId },
+        ConsistentRead: eventId === GASLIGHT_EVENT_ID,
       }),
     );
-    const current = requestResult.Item as { paymentStatus?: string } | undefined;
+    const current = requestResult.Item as RequestRecord | undefined;
     if (!current) {
       return json(200, { received: true, ignored: true, reason: "Request not found" });
     }
     if (current.paymentStatus === "verified") {
       return json(200, { received: true, alreadyVerified: true });
+    }
+    if (eventId === GASLIGHT_EVENT_ID && current.holidayNight) {
+      if (customId !== `${eventId}:${requestId}` || current.paymentStatus !== "pending_verification") {
+        return json(200, { received: true, ignored: true, reason: "No matching pending holiday payment" });
+      }
+      await verifyHolidayPaypalCapture(current, captureId, webhookEvent.resource?.amount, "paypal_webhook");
+      return json(200, { received: true, processed: true, eventId, requestId, captureId });
     }
 
     const paidAt = new Date().toISOString();
@@ -185,6 +196,10 @@ export const handler: APIGatewayProxyHandlerV2 = async (event) => {
 
     return json(200, { received: true, processed: true, eventId, requestId, captureId });
   } catch (error) {
+    if (error instanceof LadderConflict) {
+      console.warn("PayPal holiday tip requires review", error.message);
+      return json(200, { received: true, ignored: true, reason: error.message });
+    }
     return json(500, { error: `Webhook processing failed: ${(error as Error).message}` });
   }
 };

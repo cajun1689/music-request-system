@@ -4,6 +4,8 @@ import { cleanTrackName } from "../shared/cleanTrackName";
 import {
   buildAutoMatchUpdatePlan,
   buildRequestMatchUpdatePlan,
+  canPlayRequest,
+  PLAYBACK_PAYMENT_CONDITION,
 } from "../shared/confirmedPlayback";
 import { finalizeStalePendingPlayed } from "../shared/finalizePendingPlayed";
 import type { EventRecord, NowPlayingSlot, RequestRecord } from "../shared/types";
@@ -324,13 +326,14 @@ export const handler: APIGatewayProxyHandlerV2 = async (event) => {
         new UpdateCommand({
           TableName: env.requestsTableName,
           Key: { eventId, requestId: pendingRequestId },
-          ConditionExpression: "attribute_exists(eventId) and attribute_exists(requestId) and #status = :approved",
+          ConditionExpression: "attribute_exists(eventId) and attribute_exists(requestId) and #status = :approved and " + PLAYBACK_PAYMENT_CONDITION,
           UpdateExpression:
             "SET #status = :status, playedAt = :playedAt",
           ExpressionAttributeNames: { "#status": "status" },
           ExpressionAttributeValues: {
             ":status": "played",
             ":approved": "approved",
+            ":verifiedTip": "verified",
             ":playedAt": now,
           },
           ReturnValues: "NONE",
@@ -392,7 +395,7 @@ export const handler: APIGatewayProxyHandlerV2 = async (event) => {
   const candidates = [
     ...((approvedResp.Items ?? []) as RequestRecord[]),
     ...((pendingResp.Items ?? []) as RequestRecord[]),
-  ];
+  ].filter(canPlayRequest);
   console.log("match candidates:", {
     approved: approvedResp.Items?.length ?? 0,
     pending: pendingResp.Items?.length ?? 0,

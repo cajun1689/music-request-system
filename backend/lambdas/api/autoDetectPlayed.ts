@@ -1,6 +1,7 @@
 import { GetCommand, QueryCommand, UpdateCommand } from "@aws-sdk/lib-dynamodb";
 import type { APIGatewayProxyHandlerV2 } from "aws-lambda";
 import { cleanTrackName } from "../shared/cleanTrackName";
+import { canPlayRequest, PLAYBACK_PAYMENT_CONDITION } from "../shared/confirmedPlayback";
 import { finalizeStalePendingPlayed } from "../shared/finalizePendingPlayed";
 import type { EventRecord, LivePlaylistSource, NowPlayingSlot, RequestRecord } from "../shared/types";
 import { docClient, env, json } from "../shared/utils";
@@ -212,7 +213,7 @@ export const handler: APIGatewayProxyHandlerV2 = async (event) => {
   const candidates = [
     ...((approvedResp.Items ?? []) as RequestRecord[]),
     ...((pendingResp.Items ?? []) as RequestRecord[]),
-  ];
+  ].filter(canPlayRequest);
   if (!candidates.length) {
     console.log("autoDetect: no matchable requests", { eventId, sourceCount: sources.length });
     return json(200, { matched: false, reason: "No pending or approved requests to match." });
@@ -439,13 +440,14 @@ export const handler: APIGatewayProxyHandlerV2 = async (event) => {
       new UpdateCommand({
         TableName: env.requestsTableName,
         Key: { eventId, requestId: best.request.requestId },
-        ConditionExpression: "attribute_exists(eventId) and attribute_exists(requestId)",
+        ConditionExpression: "attribute_exists(eventId) and attribute_exists(requestId) and " + PLAYBACK_PAYMENT_CONDITION,
         UpdateExpression: "SET #status = :status, reviewedAt = :reviewedAt, reviewedBy = :reviewedBy, playedAt = :playedAt",
         ExpressionAttributeNames: {
           "#status": "status",
         },
         ExpressionAttributeValues: {
           ":status": "played",
+          ":verifiedTip": "verified",
           ":reviewedAt": now,
           ":reviewedBy": `auto:${best.sourceId}:${best.sourceName}`,
           ":playedAt": now,

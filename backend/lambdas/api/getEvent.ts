@@ -2,6 +2,7 @@ import { GetCommand, UpdateCommand } from "@aws-sdk/lib-dynamodb";
 import type { APIGatewayProxyHandlerV2 } from "aws-lambda";
 import { randomUUID } from "node:crypto";
 import { toPublicEvent } from "../shared/publicEvent";
+import { activeHoliday, getMinimumCents } from "../shared/gaslightLadder";
 import type { EventRecord } from "../shared/types";
 import { docClient, env, json } from "../shared/utils";
 
@@ -40,5 +41,10 @@ export const handler: APIGatewayProxyHandlerV2 = async (event) => {
     }
   }
 
-  return json(200, toPublicEvent(response.Item as EventRecord));
+  const record = response.Item as EventRecord;
+  const holiday = activeHoliday(record);
+  const tipLadder = holiday
+    ? { ...holiday, minimumCents: await getMinimumCents(holiday.night) }
+    : undefined;
+  return json(200, { ...toPublicEvent(record), tipLadder });
 };

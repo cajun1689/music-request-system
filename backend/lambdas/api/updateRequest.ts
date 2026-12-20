@@ -1,6 +1,8 @@
-import { UpdateCommand } from "@aws-sdk/lib-dynamodb";
+import { GetCommand, UpdateCommand, type UpdateCommandInput } from "@aws-sdk/lib-dynamodb";
 import type { APIGatewayProxyHandlerV2 } from "aws-lambda";
-import type { EventRecord, PaymentStatus, RequestStatus } from "../shared/types";
+import type { EventRecord, PaymentStatus, RequestRecord, RequestStatus } from "../shared/types";
+import { PLAYBACK_PAYMENT_CONDITION } from "../shared/confirmedPlayback";
+import { GASLIGHT_EVENT_ID, LadderConflict, verifyLadderTip } from "../shared/gaslightLadder";
 import { docClient, env, json, parseBody } from "../shared/utils";
 import { requireEventAccess, authorizationResponse } from "../shared/tenancy";
 
@@ -69,6 +71,44 @@ export const handler: APIGatewayProxyHandlerV2 = async (event) => {
   const expressionParts: string[] = [];
   const expressionNames: Record<string, string> = {};
   const expressionValues: Record<string, unknown> = {};
+  let condition = "attribute_exists(eventId) and attribute_exists(requestId)";
+  let verifying: RequestRecord | undefined;
+
+  if (eventId === GASLIGHT_EVENT_ID && (input.paymentStatus !== undefined || input.tipAmount !== undefined)) {
+    const current = await docClient.send(new GetCommand({
+      TableName: env.requestsTableName,
+      Key: { eventId, requestId },
+      ConsistentRead: true,
+    }));
+    const request = current.Item as RequestRecord | undefined;
+    if (!request) return json(404, { error: "Request not found" });
+    if (request.holidayNight) {
+      if (input.tipAmount !== undefined && input.tipAmount !== request.tipAmount) {
+        return json(409, { error: "The holiday tip amount is fixed at checkout." });
+      }
+      if (input.paymentStatus === "verified") {
+        if (input.status === "vetoed") {
+          return json(409, { error: "Cannot verify a tip and veto its song together." });
+        }
+        verifying = request;
+        condition += " and #status = :pendingSong";
+        expressionNames["#status"] = "status";
+        expressionValues[":pendingSong"] = "pending";
+      } else if (input.paymentStatus === "rejected" && (!input.status || input.status === "vetoed")) {
+        // Release the duplicate-song lock without undoing a concurrent payment.
+        input.status = "vetoed";
+        condition += " and #status = :pendingSong and paymentStatus = :pendingTip";
+        expressionValues[":pendingSong"] = "pending";
+        expressionValues[":pendingTip"] = "pending_verification";
+      } else if (input.paymentStatus !== undefined) {
+        return json(409, { error: "Holiday payments can only be verified or rejected." });
+      }
+    }
+  }
+  if (!verifying && (input.status === "approved" || input.status === "played")) {
+    condition += " and " + PLAYBACK_PAYMENT_CONDITION;
+    expressionValues[":verifiedTip"] = "verified";
+  }
 
   if (input.status) {
     expressionNames["#status"] = "status";
@@ -120,17 +160,24 @@ export const handler: APIGatewayProxyHandlerV2 = async (event) => {
     }
   }
 
-  const result = await docClient.send(
-    new UpdateCommand({
-      TableName: env.requestsTableName,
-      Key: { eventId, requestId },
-      ConditionExpression: "attribute_exists(eventId) and attribute_exists(requestId)",
-      UpdateExpression: `SET ${expressionParts.join(", ")}`,
-      ExpressionAttributeNames: Object.keys(expressionNames).length ? expressionNames : undefined,
-      ExpressionAttributeValues: expressionValues,
-      ReturnValues: "ALL_NEW",
-    }),
-  );
-
-  return json(200, result.Attributes);
+  const update: UpdateCommandInput = {
+    TableName: env.requestsTableName,
+    Key: { eventId, requestId },
+    ConditionExpression: condition,
+    UpdateExpression: `SET ${expressionParts.join(", ")}`,
+    ExpressionAttributeNames: Object.keys(expressionNames).length ? expressionNames : undefined,
+    ExpressionAttributeValues: expressionValues,
+    ReturnValues: "ALL_NEW",
+  };
+  try {
+    if (verifying) return json(200, await verifyLadderTip(verifying, update));
+    const result = await docClient.send(new UpdateCommand(update));
+    return json(200, result.Attributes);
+  } catch (error) {
+    if (error instanceof LadderConflict) return json(409, { error: error.message });
+    if (error instanceof Error && error.name === "ConditionalCheckFailedException") {
+      return json(409, { error: "Request or payment changed. Check the tip status before approving or playing." });
+    }
+    throw error;
+  }
 };

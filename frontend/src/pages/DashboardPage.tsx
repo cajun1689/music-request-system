@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useParams } from "react-router-dom";
+import { toast } from "sonner";
 import { RequestCard } from "../components/RequestCard";
 import { useAuth } from "../context/AuthContext";
 import { useRequests } from "../hooks/useRequests";
@@ -128,6 +129,10 @@ export function DashboardPage() {
       if (!req) return;
 
       if (key === "a" && tab === "pending") {
+        if (req.holidayNight && req.paymentStatus !== "verified") {
+          toast.error("Verify the holiday tip before approving this song.");
+          return;
+        }
         void updateStatus(req.requestId, "approved");
         setSelectedIndex((prev) => Math.min(prev, visible.length - 2));
       } else if (key === "v" && (tab === "pending" || tab === "approved")) {
@@ -329,15 +334,16 @@ export function DashboardPage() {
     if (!session || !eventId) {
       return;
     }
-    await api.updateRequestPayment(
-      eventId,
-      requestId,
-      {
-        paymentStatus,
-        reviewedBy: session.email,
-      },
-      session.idToken,
-    );
+    try {
+      await api.updateRequestPayment(
+        eventId,
+        requestId,
+        { paymentStatus, reviewedBy: session.email },
+        session.idToken,
+      );
+    } catch {
+      toast.error("Couldn’t update this tip. Check the current status before trying again.");
+    }
     await refresh();
   }
 
@@ -1407,17 +1413,20 @@ export function DashboardPage() {
               <RequestCard
                 request={request}
                 libraryMatch={findLibraryMatch(request.songTitle, request.artistName)}
-                onApprove={tab === "pending" ? (id) => void updateStatus(id, "approved") : undefined}
+                onApprove={tab === "pending" && (!request.holidayNight || request.paymentStatus === "verified")
+                  ? (id) => void updateStatus(id, "approved") : undefined}
                 onVeto={tab === "pending" || tab === "approved" ? (id) => void updateStatus(id, "vetoed") : undefined}
                 onPlayed={tab === "approved" ? (id) => void updateStatus(id, "played") : undefined}
                 onVerifyTip={
                   eventData?.accountMode !== "saas"
+                  && (!request.holidayNight || tab === "pending")
                   && (request.paymentStatus ?? "unpaid") === "pending_verification"
                     ? (id) => void updatePayment(id, "verified")
                     : undefined
                 }
                 onRejectTip={
                   eventData?.accountMode !== "saas"
+                  && (!request.holidayNight || (tab === "pending" && request.paymentStatus === "pending_verification"))
                   && (
                     (request.paymentStatus ?? "unpaid") === "pending_verification"
                     || (request.paymentStatus ?? "unpaid") === "verified"

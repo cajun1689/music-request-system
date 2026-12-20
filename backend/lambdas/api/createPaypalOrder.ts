@@ -1,6 +1,7 @@
 import { GetCommand } from "@aws-sdk/lib-dynamodb";
 import type { APIGatewayProxyHandlerV2 } from "aws-lambda";
-import type { EventRecord } from "../shared/types";
+import { activeHoliday, GASLIGHT_EVENT_ID } from "../shared/gaslightLadder";
+import type { EventRecord, RequestRecord } from "../shared/types";
 import { docClient, env, json, parseBody } from "../shared/utils";
 
 interface CreatePaypalOrderInput {
@@ -52,6 +53,7 @@ export const handler: APIGatewayProxyHandlerV2 = async (event) => {
       new GetCommand({
         TableName: env.requestsTableName,
         Key: { eventId, requestId },
+        ConsistentRead: eventId === GASLIGHT_EVENT_ID,
       }),
     ),
     docClient.send(new GetCommand({ TableName: env.eventsTableName, Key: { eventId } })),
@@ -61,14 +63,24 @@ export const handler: APIGatewayProxyHandlerV2 = async (event) => {
   if (eventRecord.accountMode === "saas") {
     return json(409, { error: "This event uses Stripe for tips" });
   }
-  const requestRecord = requestResult.Item as
-    | { eventId: string; requestId: string; songTitle: string; artistName: string; paymentStatus?: string }
-    | undefined;
+  const requestRecord = requestResult.Item as RequestRecord | undefined;
   if (!requestRecord) {
     return json(404, { error: "Request not found" });
   }
   if (requestRecord.paymentStatus === "verified") {
     return json(200, { alreadyPaid: true });
+  }
+  const holiday = activeHoliday(eventRecord);
+  if (eventId === GASLIGHT_EVENT_ID && (holiday || requestRecord.holidayNight)) {
+    // A guest keeps their submitted price even when another payment has raised the minimum.
+    if (!holiday || requestRecord.holidayNight !== holiday.night || eventRecord.isActive === false
+      || requestRecord.status !== "pending" || requestRecord.paymentStatus !== "pending_verification"
+      || !requestRecord.songTitle?.trim() || !requestRecord.artistName?.trim()) {
+      return json(409, { error: "This request is not eligible for holiday checkout." });
+    }
+    if (tipAmount !== requestRecord.tipAmount || Number(tipAmount.toFixed(2)) !== tipAmount) {
+      return json(409, { error: "Tip amount does not match the submitted holiday request." });
+    }
   }
 
   const origin = event.headers?.origin;
@@ -85,7 +97,7 @@ export const handler: APIGatewayProxyHandlerV2 = async (event) => {
       headers: {
         Authorization: `Bearer ${accessToken}`,
         "Content-Type": "application/json",
-        "PayPal-Request-Id": `${eventId}-${requestId}-${Date.now()}`,
+        "PayPal-Request-Id": holiday ? requestId : `${eventId}-${requestId}-${Date.now()}`,
       },
       body: JSON.stringify({
         intent: "CAPTURE",

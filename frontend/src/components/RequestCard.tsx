@@ -203,6 +203,11 @@ export function RequestCard({
       {request.paymentVerifiedBy ? (
         <p className="mt-1 text-xs text-slate-400">Verified by: {request.paymentVerifiedBy}</p>
       ) : null}
+      {request.holidayNight && onVerifyTip && (
+        <p className="mt-2 text-sm text-amber-200">
+          Holiday ladder · Confirm you received the full ${request.tipAmount?.toFixed(2)} before verifying. Marking it unpaid removes the request.
+        </p>
+      )}
       <div className="mt-3 flex flex-wrap gap-2">
         {onApprove ? (
           <button

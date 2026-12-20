@@ -7,6 +7,7 @@ import { moderateShoutout } from "../shared/moderateShoutout";
 import type { EventRecord, GenreName, OrganizationRecord, RequestRecord } from "../shared/types";
 import { docClient, env, json, parseBody } from "../shared/utils";
 import { incrementUsage } from "../shared/usage";
+import { activeHoliday, GASLIGHT_EVENT_ID, getMinimumCents, putLadderRequest } from "../shared/gaslightLadder";
 
 const s3 = new S3Client({});
 
@@ -138,6 +139,14 @@ export const handler: APIGatewayProxyHandlerV2 = async (event) => {
     return json(404, { error: "Event not found" });
   }
 
+  const holiday = !isShoutoutOnly ? activeHoliday(eventRecord) : undefined;
+  if (holiday && (
+    input.paymentStatus !== "pending_verification" || !input.tipAmount
+    || input.tipAmount < 1 || Number(input.tipAmount.toFixed(2)) !== input.tipAmount
+  )) {
+    return json(400, { error: `A tip is required for every ${holiday.name} song request. Choose the current minimum or more.` });
+  }
+
   let aiAllowed = true;
   if (eventRecord.accountMode === "saas" && eventRecord.organizationId) {
     const now = new Date();
@@ -202,7 +211,7 @@ export const handler: APIGatewayProxyHandlerV2 = async (event) => {
       }
     }
 
-    if (autoStatus === "pending" && eventRecord?.autoApproveList?.length) {
+    if (!holiday && autoStatus === "pending" && eventRecord?.autoApproveList?.length) {
       const autoApproved = eventRecord.autoApproveList.some(
         (entry) => norm.includes(normalize(entry)),
       );
@@ -211,6 +220,11 @@ export const handler: APIGatewayProxyHandlerV2 = async (event) => {
         autoReviewedBy = "auto:auto-approve";
       }
     }
+  }
+
+  if (eventId === GASLIGHT_EVENT_ID && eventRecord.accountMode !== "saas"
+    && autoStatus === "vetoed" && input.paymentStatus === "pending_verification") {
+    return json(422, { error: "This song isn’t available. Choose another song before tipping." });
   }
 
   const shoutoutText = input.shoutout?.trim() || undefined;
@@ -294,6 +308,23 @@ export const handler: APIGatewayProxyHandlerV2 = async (event) => {
     shoutoutApproved: shoutoutAutoApproved,
     shoutoutApprovedAt: shoutoutAutoApproved === true ? new Date().toISOString() : undefined,
   };
+
+  // Recheck after classification so a slow request cannot cross the opening or closing boundary.
+  if (!isShoutoutOnly && activeHoliday(eventRecord)?.night !== holiday?.night) {
+    return json(409, { error: "The tip rules just changed. Refresh the page before submitting." });
+  }
+  if (holiday) {
+    requestRecord.holidayNight = holiday.night;
+    if (!await putLadderRequest(requestRecord)) {
+      const minimum = await getMinimumCents(holiday.night);
+      return json(409, {
+        error: minimum > 50000
+          ? "Tonight’s tip ladder is closed. Please don’t send a payment."
+          : `The minimum is now $${(minimum / 100).toFixed(2)}. Choose a new amount before paying.`,
+      });
+    }
+    return json(201, requestRecord);
+  }
 
   await docClient.send(
     new PutCommand({

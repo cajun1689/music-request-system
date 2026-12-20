@@ -1,3 +1,13 @@
+import type { RequestRecord } from "./types";
+
+// Only Gaslight ladder songs carry holidayNight. Check before matching a track
+// and again at the write because the status index can lag behind verification.
+export function canPlayRequest(request: Pick<RequestRecord, "holidayNight" | "paymentStatus">): boolean {
+  return !request.holidayNight || request.paymentStatus === "verified";
+}
+
+export const PLAYBACK_PAYMENT_CONDITION = "(attribute_not_exists(holidayNight) OR paymentStatus = :verifiedTip)";
+
 export interface RequestMatchUpdatePlan {
   conditionExpression: string;
   updateExpression: string;
@@ -28,7 +38,8 @@ export function buildRequestMatchUpdatePlan(input: {
   return {
     conditionExpression:
       "attribute_exists(eventId) and attribute_exists(requestId) "
-      + "and (#status = :pendingStatus or #status = :approvedStatus)",
+      + "and (#status = :pendingStatus or #status = :approvedStatus) "
+      + "and " + PLAYBACK_PAYMENT_CONDITION,
     updateExpression: playbackConfirmed
       ? "SET reviewedAt = :reviewedAt, reviewedBy = :reviewedBy, "
         + "#status = :playedStatus, playedAt = :playedAt"
@@ -42,6 +53,7 @@ export function buildRequestMatchUpdatePlan(input: {
       ":reviewedBy": reviewedBy,
       ":pendingStatus": "pending",
       ":approvedStatus": "approved",
+      ":verifiedTip": "verified",
       ...(playbackConfirmed ? { ":playedStatus": "played", ":playedAt": now } : {}),
     },
     resultingStatus: playbackConfirmed ? "played" : "approved",

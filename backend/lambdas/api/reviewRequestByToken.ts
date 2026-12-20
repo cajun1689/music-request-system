@@ -3,6 +3,7 @@ import type { APIGatewayProxyHandlerV2 } from "aws-lambda";
 import type { EventRecord, RequestStatus } from "../shared/types";
 import { docClient, env, json, parseBody } from "../shared/utils";
 import { authorizeBridgeRequest } from "../shared/bridgeAuth";
+import { PLAYBACK_PAYMENT_CONDITION } from "../shared/confirmedPlayback";
 
 const ALLOWED_STATUSES: RequestStatus[] = ["approved", "vetoed", "played"];
 
@@ -64,18 +65,28 @@ export const handler: APIGatewayProxyHandlerV2 = async (event) => {
     }
   }
 
-  const result = await docClient.send(
-    new UpdateCommand({
-      TableName: env.requestsTableName,
-      Key: { eventId, requestId: input.requestId },
-      ConditionExpression:
-        "attribute_exists(eventId) and attribute_exists(requestId)",
-      UpdateExpression: `SET ${exprParts.join(", ")}`,
-      ExpressionAttributeNames: Object.keys(exprNames).length ? exprNames : undefined,
-      ExpressionAttributeValues: exprValues,
-      ReturnValues: "ALL_NEW",
-    }),
-  );
-
-  return json(200, result.Attributes);
+  let condition = "attribute_exists(eventId) and attribute_exists(requestId)";
+  if (input.status === "approved" || input.status === "played") {
+    condition += " and " + PLAYBACK_PAYMENT_CONDITION;
+    exprValues[":verifiedTip"] = "verified";
+  }
+  try {
+    const result = await docClient.send(
+      new UpdateCommand({
+        TableName: env.requestsTableName,
+        Key: { eventId, requestId: input.requestId },
+        ConditionExpression: condition,
+        UpdateExpression: `SET ${exprParts.join(", ")}`,
+        ExpressionAttributeNames: Object.keys(exprNames).length ? exprNames : undefined,
+        ExpressionAttributeValues: exprValues,
+        ReturnValues: "ALL_NEW",
+      }),
+    );
+    return json(200, result.Attributes);
+  } catch (error) {
+    if (error instanceof Error && error.name === "ConditionalCheckFailedException") {
+      return json(409, { error: "Request unavailable or holiday tip not yet verified." });
+    }
+    throw error;
+  }
 };

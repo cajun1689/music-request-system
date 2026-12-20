@@ -1,6 +1,7 @@
 import { GetCommand, UpdateCommand } from "@aws-sdk/lib-dynamodb";
 import type { APIGatewayProxyHandlerV2 } from "aws-lambda";
-import type { EventRecord } from "../shared/types";
+import { GASLIGHT_EVENT_ID, LadderConflict, verifyLadderTip } from "../shared/gaslightLadder";
+import type { EventRecord, RequestRecord } from "../shared/types";
 import { docClient, env, json, parseBody } from "../shared/utils";
 
 interface CapturePaypalOrderInput {
@@ -34,6 +35,38 @@ async function getPaypalAccessToken() {
   return tokenData.access_token;
 }
 
+interface PaypalAmount {
+  value?: string;
+  currency_code?: string;
+}
+
+// The return URL and the signed webhook can both report the same completed capture.
+// Its original quote is binding even after the price rises or the holiday ends.
+export async function verifyHolidayPaypalCapture(
+  request: RequestRecord,
+  captureId: string,
+  amount: PaypalAmount | undefined,
+  source: "paypal_automated" | "paypal_webhook",
+) {
+  if (amount?.currency_code !== "USD" || typeof amount.value !== "string"
+    || !/^\d+(?:\.\d{1,2})?$/.test(amount.value)
+    || Number(amount.value) <= 0 || Number(amount.value) !== request.tipAmount) {
+    throw new LadderConflict("PayPal payment does not match the quoted USD tip.");
+  }
+  return verifyLadderTip(request, {
+    TableName: env.requestsTableName,
+    Key: { eventId: request.eventId, requestId: request.requestId },
+    UpdateExpression:
+      "SET paymentStatus = :paymentStatus, paymentReference = :paymentReference, paidAt = :paidAt, paymentVerifiedBy = :paymentVerifiedBy",
+    ExpressionAttributeValues: {
+      ":paymentStatus": "verified",
+      ":paymentReference": captureId,
+      ":paidAt": new Date().toISOString(),
+      ":paymentVerifiedBy": source,
+    },
+  });
+}
+
 type PaypalCaptureResponse = {
   id?: string;
   status?: string;
@@ -43,7 +76,7 @@ type PaypalCaptureResponse = {
       captures?: Array<{
         id?: string;
         status?: string;
-        amount?: { value?: string };
+        amount?: PaypalAmount;
       }>;
     };
   }>;
@@ -67,6 +100,7 @@ export const handler: APIGatewayProxyHandlerV2 = async (event) => {
       new GetCommand({
         TableName: env.requestsTableName,
         Key: { eventId, requestId },
+        ConsistentRead: eventId === GASLIGHT_EVENT_ID,
       }),
     ),
     docClient.send(new GetCommand({ TableName: env.eventsTableName, Key: { eventId } })),
@@ -76,14 +110,16 @@ export const handler: APIGatewayProxyHandlerV2 = async (event) => {
   if (eventRecord.accountMode === "saas") {
     return json(409, { error: "This event uses Stripe for tips" });
   }
-  const requestRecord = requestResult.Item as
-    | { eventId: string; requestId: string; paymentStatus?: string; tipAmount?: number }
-    | undefined;
+  const requestRecord = requestResult.Item as RequestRecord | undefined;
   if (!requestRecord) {
     return json(404, { error: "Request not found" });
   }
   if (requestRecord.paymentStatus === "verified") {
     return json(200, { verified: true, alreadyPaid: true, request: requestRecord });
+  }
+  const holiday = eventId === GASLIGHT_EVENT_ID && requestRecord.holidayNight;
+  if (holiday && requestRecord.paymentStatus !== "pending_verification") {
+    return json(409, { error: "This request is not awaiting payment." });
   }
 
   try {
@@ -93,6 +129,7 @@ export const handler: APIGatewayProxyHandlerV2 = async (event) => {
       headers: {
         Authorization: `Bearer ${accessToken}`,
         "Content-Type": "application/json",
+        ...(holiday ? { Prefer: "return=representation", "PayPal-Request-Id": `capture-${orderId}` } : {}),
       },
       body: "{}",
     });
@@ -126,6 +163,10 @@ export const handler: APIGatewayProxyHandlerV2 = async (event) => {
     if (!capture?.id) {
       return json(400, { error: "PayPal payment not completed yet" });
     }
+    if (holiday) {
+      const request = await verifyHolidayPaypalCapture(requestRecord, capture.id, capture.amount, "paypal_automated");
+      return json(200, { verified: true, orderId, captureId: capture.id, request });
+    }
 
     const expectedAmount = typeof requestRecord.tipAmount === "number" ? requestRecord.tipAmount : 0;
     const paidAmount = Number(capture.amount?.value ?? "0");
@@ -158,6 +199,7 @@ export const handler: APIGatewayProxyHandlerV2 = async (event) => {
       request: updated.Attributes,
     });
   } catch (error) {
+    if (error instanceof LadderConflict) return json(409, { error: error.message });
     return json(500, {
       error: `Failed to capture PayPal order: ${(error as Error).message}`,
     });

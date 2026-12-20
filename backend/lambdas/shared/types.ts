@@ -217,6 +217,7 @@ export interface EventRecord {
 export interface RequestRecord {
   eventId: string;
   requestId: string;
+  holidayNight?: string;
   organizationId?: string;
   songTitle: string;
   artistName: string;
