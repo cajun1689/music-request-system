@@ -2,17 +2,38 @@
 
 This is the offline-tested lighting integration for Gaslight, grandMA3 2.4.2.2. Back up the venue show before installing or updating its native controller. Do not replace a working show with an unverified import.
 
-Version 1.14.10 is distributed through the normal DJ Bridge updater. Lighting remains off by default. Updating the app does not install the booth plugin, change the working legacy helpers or start the venue lights.
+Version 1.14.11 is distributed through the normal DJ Bridge updater. Lighting remains off by default. Updating the app does not install the booth plugin, change the working legacy helpers or start the venue lights.
 
 The bundled **DJ Bridge - Club Lighting Quick Guide.pdf** is the updated one-page visual reference for Start Club Night, Stop Show, White Only, and the wing brightness bank.
 
+## Build Up on the Gaslight booth
+
+After the Club Night opening, check that Bridge shows a live A9 or CDJ tempo. Tap **Build Up** on beat one. Your tap sets the start of the phrase. The bank follows tempo changes and cycles through three patterns on successive uses.
+
+| Pattern | What to watch for |
+| --- | --- |
+| Runway | A ripple travels from stage to dance floor to garage. |
+| Mirror | The two sets of lights take turns leading the pulse. |
+| Cascade | The PARs answer the movers, then the chase reverses. |
+
+Each build lasts 32 beats (16 seconds at 120 BPM). The pulses go from every four beats to every two, then every beat, and come together over the last eight beats. The peak keeps pulsing until you press **Start Club Night · Resume**. You can also press it early. The white opening does not replay.
+
+The current movement, dimmer cues and colors stay in place. The bank dips the brightness of the stage, dance and garage movers and the upstage, downstage and side PARs. Dark groups stay dark. The bank leaves haze and strobes alone. Track color changes are skipped during the build. If the five-minute rotation was on, it restarts from the same cue on return. A manual group adjustment takes priority and ends the build. Losing Bridge control also releases the effect. **Stop Show**, **White Only** and **Early Clean** replace the build.
+
+### Install the bank between shows
+
+1. Back up the Club show. This upgrade expects the Gaslight XT with the existing Disco Ball controller. Use **Stop Show** and verify that the grand master is at zero.
+2. Import `Install DJ Bridge Build Up.xml` from the MA plugins folder into an **unused** plugin slot. Run that installer once. It checks the fixture groups and controllers, exports backups of plugins 905 and 930, then updates only 930. It preserves the booth's 5% haze setting.
+3. Look for **Build Up ready** in the command history before saving the club show. If a check fails, read the message and keep the previous show. Do not run the earlier Disco Ball installer over this version.
+4. At soundcheck, use the updated DJ Bridge, start Club Night, wait for the opening to finish, and press **Build Up** with music playing. Verify one early return and one full build. Confirm that **Resume** brings back the same color and movement, then check **Stop Show**.
+
 ## Disco Ball on the Gaslight booth
 
-With **Music connectors** enabled and Club Night moving, press **Disco Ball**. The 12 movers fade into the saved Band position over two seconds. Pan and tilt are the only attributes in the hold. Press **Start Club Night · Resume** to fade back to the previous movement and resume rotation if it was running. A regular Start still runs the white opening. Wait for the opening to finish before using Disco Ball.
+With **Music connectors** enabled and Club Night moving, press **Disco Ball**. The 12 movers fade into the saved Band position over one second. The hold controls only pan and tilt. Press **Start Club Night · Resume** to fade back to the previous movement over two seconds and resume rotation if it was running. A regular Start still runs the white opening. Wait for the opening to finish before using Disco Ball.
 
 ### One-time upgrade for the existing Gaslight show
 
-1. Back up the Club show. Schedule this upgrade between shows. Stop playback, set the grand master to zero and check that the programmer and selection are empty. Keep Sequence 696 free.
+1. Back up the Club show. Schedule this upgrade between shows. Stop playback, set the grand master to zero and check that the programmer and selection are empty. For a first install, keep Sequence 696 free. If the verified Disco Ball cue and matching controller are already installed, leave them in place. The installer can shorten the old two-second entry without changing the return.
 2. In Finder, use **Show Package Contents** on DJ Bridge. Copy `Contents/Resources/lighting/Install DJ Bridge Disco Ball.xml` to the grandMA3 plugins directory on the booth XT. Import it into an unused plugin slot and run it once. Leave Plugins 905, 930 and 931 in their existing slots.
 3. The installer checks the booth, patch, movement settings and exact existing controllers. It exports backups, stores only the 24 pan/tilt values in Sequence 696 and updates Plugin 930 with the booth's 5% haze setting. The Band show is untouched. The generic installation below is for a new setup.
 4. Wait for **Disco Ball ready** and confirmation of all 24 axes. If a check fails, review the printed reason and the backup before retrying. The installer leaves the show stopped and does not save it. Review the change, save the Club show and make a new backup.
@@ -29,6 +50,10 @@ With **Music connectors** enabled and Club Night moving, press **Disco Ball**. T
 7. **Lighting Off** or **Quit DJ Bridge** stops this computer's connectors and releases ownership. Closing the window keeps the menu-bar app open. The MA keeps running its current show and holds its last tempo if no music source remains.
 
 The saved brightness is Stage 70%, Dance 80%, Garage 65%, each stage PAR group 55%, Bar 60%, side strobes 50%, Grand Master 100%. During the white opening, movement size is 100% with slow Div16 speed. Normal rotation restores Stage/Dance/Garage sizes 75/80/70 and the saved dimmer depths.
+
+The Gaslight show with the December 18 rotation update runs the PAR and COB dimmers on the console. After each automatic scene settles, Plugin 905 brings Sequence 114 to 47% rhythm depth. Upstage and downstage dip in turn. The bar follows an eight-beat wave, and the four side COBs alternate four-beat and eight-beat dips. Even-numbered scenes have stronger accents. These waves lower the output under the existing brightness limits.
+
+Changing a group master or the PAR depth by hand releases the extra waves. The operator's setting takes priority. The next automatic scene can restart them when the four group masters are back at 100% and the depth is at 30% or 47%. Stop Show, White Only, Early Clean and Disco Ball also release the waves. The Disco Ball installer checks that the rotation is compatible and leaves Plugin 905 in place.
 
 The side-strobe beat layer runs relative to its 50% brightness master: approximately 25–50% overall output. This preserves the last captured brightness. It does not raise the strobe master to the earlier 100% setting.
 
@@ -47,7 +72,7 @@ The side-strobe beat layer runs relative to its 50% brightness master: approxima
 
 ## Connection and resource behavior
 
-Only the lease owner runs the DJ receivers, Serato reader and native helper. Other bridges wait without duplicate music senders. Discovery sends a fixed request on the local private network, not a broad address scan. The MA validates the club show, booth hostname and fixed command verbs. Each computer uses request nonces; ownership lasts 12 seconds and is renewed every four seconds. No continuous MA plugin loop runs while Bridge is closed.
+Only the lease owner runs the DJ receivers, Serato reader and native helper. Other bridges wait without duplicate music senders. Discovery sends a fixed request on the local private network. The MA validates the club show, booth hostname and fixed command verbs. Each computer uses request nonces. Ownership lasts 12 seconds and is renewed every four seconds. The console can keep running its rotation and dimmer waves after Bridge closes.
 
 The bundled receiver is universal Intel/Apple Silicon and uses system CoreMIDI/libpcap; Python is not required. UDP 50001 can conflict with AnyDesk. The receiver uses passive packet capture when direct listening is unavailable. Capture permission on a new Mac must be tested; the UI reports capture errors. No DJ transport or audio-routing commands are sent.
 

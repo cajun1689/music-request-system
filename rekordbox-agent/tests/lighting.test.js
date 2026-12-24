@@ -270,7 +270,7 @@ test('An owned heartbeat recovers Disco Ball status and late reports never overr
  const {c,sent,results}=discoBooth();
  c.current.disco=null; results.hello='disco_active'; await c.tick(); await Promise.resolve();
  assert.equal(c.getStatus().disco,'active');
- assert.deepEqual(sent.map(([op])=>op),['heartbeat','hello']);
+ assert.deepEqual(sent,[['heartbeat',undefined],['hello','disco'],['hello','buildup']]);
  const send=c.request; let resolve;
  c.request=(op,...args)=>op==='hello'?new Promise(r=>{resolve=r;}):send(op,...args);
  await c.tick(); await c.control('stop');
@@ -289,4 +289,47 @@ test('Early Clean enables tempo input from Off and returns it to Off if the boot
   if(supported) await c.startClub('early_clean'); else await assert.rejects(c.startClub('early_clean'),/Install the Early Clean/);
   assert.equal(enables,1);assert.equal(disables,supported?0:1);assert.equal(c.getStatus().enabled,supported);
  }
+});
+
+test('Build Up requires an acknowledged booth, live tempo and ownership. Resume is a separate verb',async()=>{
+ const {c,sent,results}=discoBooth();
+ c.current.buildup='ready';
+ await assert.rejects(c.startClub('buildup'), /tempo/);
+ c.current.bpm=124;c.current.buildup='unavailable';
+ await assert.rejects(c.startClub('buildup'),/update/);
+ assert.equal(sent.length,0);
+ c.current.buildup='ready';results.buildup='build_no_tempo';
+ await assert.rejects(c.startClub('buildup'),/tempo/);
+ results.buildup='build_runway';
+ assert.equal((await c.startClub('buildup')).buildup,'runway');
+ results.resume='resumed';
+ assert.equal((await c.startClub('resume')).buildup,'ready');
+ assert.deepEqual(sent.map(([op])=>op),['buildup','buildup','resume']);
+ c.request=async()=>({result:'build_runway',owner:'another'});
+ await assert.rejects(c.startClub('buildup'),/control changed/);
+ assert.equal(c.getStatus().buildup,'ready');
+});
+test('heartbeat recovers a live build and Stop supersedes its pending acknowledgment',async()=>{
+ const {c}=discoBooth();
+ c.current.bpm=128;
+ const send=c.request;
+ c.request=(op,a,n,p)=>p==='buildup'?Promise.resolve({owner:c.ownerId,result:'build_mirror'}):send(op,a,n,p);
+ await c.tick();await Promise.resolve();
+ assert.equal(c.getStatus().buildup,'mirror');
+ c.current.buildup='ready';
+ let finish;
+ c.request=(op,...args)=>op==='buildup'?new Promise(r=>{finish=r;}):send(op,...args);
+ const pending=c.startClub('buildup');
+ await c.control('stop');
+ finish({owner:c.ownerId,result:'build_mirror'});
+ await assert.rejects(pending,/superseded/);
+ assert.equal(c.getStatus().buildup,'idle');
+});
+test('buildup and resume accept only the exact lighting verbs',()=>{
+ const id='a'.repeat(32),nonce='b'.repeat(32);
+ for(const op of ['buildup','resume']){
+  assert.ok(lightingCommand(op,id,nonce,'10.10.1.79','DJ').includes(op+'|'));
+  assert.throws(()=>lightingCommand(op,id,nonce,'10.10.1.79','DJ','go'));
+ }
+ assert.match(lightingCommand('hello',id,nonce,'10.10.1.79','DJ','buildup'),/buildup'$/);
 });

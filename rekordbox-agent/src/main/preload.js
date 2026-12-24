@@ -30,6 +30,8 @@ try {
     finishLightingOpening: function () { return ipcRenderer.invoke("lighting-normal"); },
     startClubNight: function () { return ipcRenderer.invoke("lighting-start"); },
     discoBall: function () { return ipcRenderer.invoke("lighting-disco"); },
+    buildUp: function () { return ipcRenderer.invoke("lighting-buildup"); },
+    resumeBuildUp: function () { return ipcRenderer.invoke("lighting-resume"); },
     startEarlyClean: function () { return ipcRenderer.invoke("lighting-early-clean"); },
     stopClubShow: function () { return ipcRenderer.invoke("lighting-stop"); },
     fogBurst: function () { return ipcRenderer.invoke("lighting-fog"); },

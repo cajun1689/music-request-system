@@ -30,10 +30,22 @@ export interface DeckReadout {
   fader: number | null; onAir: boolean | null;
   playing: boolean | null; identified: boolean;
 }
+type BuildUpStatus = "ready" | "idle" | "unavailable" | "runway" | "mirror" | "cascade" | null;
+function buildUpStatus(result: string): BuildUpStatus {
+  switch (result) {
+    case "build_ready": return "ready";
+    case "build_idle": return "idle";
+    case "build_runway": return "runway";
+    case "build_mirror": return "mirror";
+    case "build_cascade": return "cascade";
+    default: return "unavailable";
+  }
+}
 export interface LightingStatus {
   enabled: boolean; state: "off" | "searching" | "standby" | "ready" | "migration" | "error";
   address: string | null; station: string | null; owner: string | null; timer: boolean; colors: boolean;
   opening: boolean; disco: "ready" | "active" | "unavailable" | null;
+  buildup: BuildUpStatus;
   deckReadout?: DeckReadout[];
   bpm: number | null; tempoSource: string | null; a9Fresh: boolean; a9USB: boolean; a9NetworkEQ: boolean; lastTrack: string | null; error: string | null;
 }
@@ -63,7 +75,7 @@ export class LightingController {
   private interval: ReturnType<typeof setInterval> | null = null;
   private pending = new Map<string, { address: string; resolve: (r: LightingReply & { address: string }) => void; reject: (e: Error) => void; timer: ReturnType<typeof setTimeout> }>();
   private network: LightingNetwork | null = null;
-  private current: LightingStatus = { enabled: false, state: "off", address: null, station: null, owner: null, timer: false, colors: false, opening: false, disco: null, bpm: null, tempoSource: null, a9Fresh: false, a9USB: false, a9NetworkEQ: false, lastTrack: null, error: null };
+  private current: LightingStatus = { enabled: false, state: "off", address: null, station: null, owner: null, timer: false, colors: false, opening: false, disco: null, buildup: null, bpm: null, tempoSource: null, a9Fresh: false, a9USB: false, a9NetworkEQ: false, lastTrack: null, error: null };
   private epoch = 0;
   private busy = false;
   private owned = false;
@@ -90,6 +102,7 @@ export class LightingController {
     Object.assign(this.current, patch);
     if (this.current.state !== "ready") {
       this.current.disco = null;
+      this.current.buildup = null;
       delete this.current.deckReadout;
     }
     this.options.onStatus(this.getStatus());
@@ -230,11 +243,17 @@ export class LightingController {
       // lease renewal, interfere with an operator request, or start playback.
       if (!this.scenePending && !this.utilityBusy) {
         const scene = this.sceneRequest, network = this.network, address = this.current.address;
-        void this.request("hello", address, network, "disco").then(status => {
-          if (this.epoch !== epoch || scene !== this.sceneRequest || this.network !== network || this.current.address !== address ||
-              !this.owned || this.current.state !== "ready" || status.owner !== this.ownerId) return;
+        const current = (status: LightingReply) => this.epoch === epoch && scene === this.sceneRequest &&
+          this.network === network && this.current.address === address && this.owned &&
+          this.current.state === "ready" && status.owner === this.ownerId;
+        void this.request("hello", address, network, "disco").then(async status => {
+          if (!current(status)) return;
           const disco = status.result === "disco_active" ? "active" : status.result === "disco_ready" ? "ready" : "unavailable";
           if (disco !== this.current.disco) this.emit({ disco });
+          const bank = await this.request("hello", address, network, "buildup");
+          if (!current(bank)) return;
+          const buildup = buildUpStatus(bank.result);
+          if (buildup !== this.current.buildup) this.emit({ buildup });
         }).catch(() => {}); // Refresh on the next successful heartbeat.
       }
     } catch (error) {
@@ -245,9 +264,11 @@ export class LightingController {
     } finally { this.busy = false; }
   }
   async migrated(): Promise<void> { await this.tick(); }
-  async startClub(scene: "start" | "early_clean" | "disco" = "start"): Promise<LightingStatus> {
+  async startClub(scene: "start" | "early_clean" | "disco" | "buildup" | "resume" = "start"): Promise<LightingStatus> {
     if (this.utilityBusy || this.scenePending) throw new Error("A lighting control is still finishing");
     if (scene === "disco" && !this.current.enabled) throw new Error("Connect lighting before using Disco Ball.");
+    const bankAction = scene === "buildup" || scene === "resume";
+    if (bankAction && !this.current.enabled) throw new Error("Connect lighting before using Build Up.");
     const mine = ++this.sceneRequest;
     const wasEnabled = this.current.enabled;
     this.scenePending = true;
@@ -263,7 +284,12 @@ export class LightingController {
       }
       const { address } = this.current;
       const network = this.network;
-      if (scene === "disco") {
+      if (scene === "buildup") {
+        if (this.current.opening || this.current.disco === "active") throw new Error("Wait for Club Night to resume before building.");
+        const bpm = this.current.bpm;
+        if (!bpm || !Number.isFinite(bpm) || bpm < 30 || bpm > 225) throw new Error("Waiting for a live A9 or CDJ tempo.");
+        if (this.current.buildup === "unavailable" || !this.current.buildup) throw new Error("Check the Build Up update on the booth MA.");
+      } else if (scene === "disco") {
         const probe = await this.request("hello", address, network, "disco");
         assertCurrent();
         if (!this.owned || this.network !== network || this.current.address !== address || probe.owner !== this.ownerId) {
@@ -283,6 +309,23 @@ export class LightingController {
       const openingTrack = scene === "start" ? this.options.connectors.currentTrackKey?.() ?? null : null;
       const reply = await this.request(scene, address, network);
       assertCurrent();
+      if (bankAction) {
+        if (!this.owned || reply.owner !== this.ownerId || this.network !== network || this.current.address !== address) {
+          throw new Error("Lighting control changed. Check the booth before retrying.");
+        }
+        const buildup = buildUpStatus(reply.result);
+        if (scene === "resume" && reply.result === "resumed") {
+          this.emit({ buildup: "ready", opening: false, timer: reply.timer, colors: reply.colors });
+        } else if (scene === "buildup" && (buildup === "runway" || buildup === "mirror" || buildup === "cascade")) {
+          this.emit({ buildup, timer: reply.timer, colors: reply.colors });
+        } else {
+          if (reply.result === "build_idle") throw new Error("Start Club Night and wait for movement first.");
+          if (reply.result === "build_no_tempo") throw new Error("Waiting for A9 tempo on the booth MA.");
+          if (reply.result === "busy_start") throw new Error("Wait for the current transition to finish.");
+          throw new Error("The booth could not confirm Build Up. Check the MA before retrying.");
+        }
+        return this.getStatus();
+      }
       if (scene === "disco") {
         if (reply.result === "disco_idle") throw new Error("Start Club Night and wait for movement before using Disco Ball.");
         if (reply.result === "busy_start") throw new Error("Wait for the opening to finish before using Disco Ball.");
@@ -296,6 +339,7 @@ export class LightingController {
       this.openingTrack = reply.result === "started" ? openingTrack : null;
       const released = reply.result === "resumed" || this.current.disco === "active";
       this.emit({ timer: reply.timer, colors: reply.colors, opening: reply.opening,
+        buildup: this.current.buildup === "unavailable" ? "unavailable" : "idle",
         disco: scene === "disco" ? "active" : released ? "ready" : this.current.disco });
       return this.getStatus();
     } catch (error) {
@@ -337,6 +381,7 @@ export class LightingController {
       if (reply.result !== expected) throw new Error(`MA: ${reply.result}`);
       if (action !== "fog") this.openingTrack = null;
       this.emit({ timer: reply.timer, colors: reply.colors, opening: reply.opening, error: null,
+        buildup: action === "fog" || this.current.buildup === "unavailable" ? this.current.buildup : "idle",
         disco: action !== "fog" && this.current.disco === "active" ? "ready" : this.current.disco });
     } finally {
       if (temporary && epoch === this.epoch) {

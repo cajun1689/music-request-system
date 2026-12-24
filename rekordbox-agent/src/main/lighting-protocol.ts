@@ -92,7 +92,7 @@ export function parseLightingReply(packet: Buffer): LightingReply | null {
     timer: fields[10] === "1", colors: fields[11] === "1", opening: fields[12] === "1" };
 }
 
-const LIGHTING_OPERATIONS = ["hello", "claim", "heartbeat", "release", "start", "stop", "white", "fog", "early_clean", "disco", "normal", "tempo", "track"] as const;
+const LIGHTING_OPERATIONS = ["hello", "claim", "heartbeat", "release", "start", "stop", "white", "fog", "early_clean", "disco", "buildup", "resume", "normal", "tempo", "track"] as const;
 export type LightingOperation = typeof LIGHTING_OPERATIONS[number];
 export function lightingCommand(operation: LightingOperation, owner: string, nonce: string,
   replyAddress: string, label: string, payload = ""): string {
@@ -100,7 +100,7 @@ export function lightingCommand(operation: LightingOperation, owner: string, non
   if (!LIGHTING_OPERATIONS.includes(operation)) throw new Error("Unknown lighting action");
   if (operation === "tempo" && (!/^\d{2,3}(\.\d{1,3})?$/.test(payload) || Number(payload) < 30 || Number(payload) > 225)) throw new Error("Tempo must be 30–225 BPM");
   if (operation === "track" && !["cdj", "serato"].includes(payload)) throw new Error("Invalid track source");
-  if (operation !== "tempo" && operation !== "track" && payload && !(operation === "hello" && (payload === "fog" || payload === "early_clean" || payload === "disco"))) throw new Error("Unexpected lighting payload");
+  if (operation !== "tempo" && operation !== "track" && payload && !(operation === "hello" && ["fog", "early_clean", "disco", "buildup"].includes(payload))) throw new Error("Unexpected lighting payload");
   const safeLabel = label.replace(/[^\w .-]/g, "").trim().slice(0, 64) || "DJ Bridge";
   return `Plugin ${LIGHTING_PLUGIN} '${[operation, owner, nonce, replyAddress, safeLabel, payload || "-"].join("|")}'`;
 }

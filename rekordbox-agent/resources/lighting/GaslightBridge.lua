@@ -115,29 +115,170 @@ local function moving()
  end
  return false
 end
+-- A build only attenuates the six lighting zones. The position, rhythm and
+-- palette playbacks continue under it. MA's scaling masters keep the DJ's trim.
+local build
+local nextPattern=1
+local lastTempo,lastBpm=-math.huge,nil
+local patterns={
+ {name='runway', offsets={0,.25,.5,0,.25,.75}},
+ {name='mirror', offsets={0,.5,0,.5,0,.5}},
+ {name='cascade', offsets={0,.5,.75,.125,.375,.625}},
+}
+local zones={'Stage Movers','Dance Movers','Garage Movers','Up Stage PARs','Down Stage PARs','Side PARs'}
+local master={token='FaderMaster'}
+local function buildBpm()
+ local speed=o('Master 3.4')
+ if not speed or speed.Name~='A9 Club BPM' then return end
+ local bpm=tonumber((tostring(speed:GetFaderText(master)):match('[%d.]+')))
+ if bpm and bpm>=30 and bpm<=225 then
+  -- MA can round the display even when Bridge supplied a fractional tempo.
+  if lastBpm and math.abs(bpm-lastBpm)<=.5 then return lastBpm end
+  return bpm
+ end
+end
+local function readyForBuild()
+ return not (held or starting or opening or pendingEarlyClean or active(696) or active(697)) and moving()
+end
+local function buildStatus()
+ if build then return 'build_'..build.pattern.name end
+ return readyForBuild() and 'build_ready' or 'build_idle'
+end
+local function restoreRotation(cue)
+ if not cue or not moving() or active(160) then return end
+ -- 905 consumes this guard and re-arms its timer without reselecting any cues.
+ local p=assert(o('Plugin 905'))
+ p.Note='retime|'..cue..'|'..string.format('%.3f',Time()+10)
+ command('Goto Cue '..cue..' Sequence 160')
+end
+local function releaseBuild(resume)
+ local b=build
+ if not b then return end
+ build=nil
+ if b.pending then
+  -- A stop or resume can beat the first timer callback. A UDP retry of
+  -- the original button must never bring this cancelled build back.
+  local nonce=b.pending
+  b.pending=nil
+  recent[nonce]='control_error'
+  pcall(reply,nonce,recent[nonce],b.ip)
+ end
+ local ok=true
+ for i,z in ipairs(b.zones)do
+  local restored=pcall(function()
+   if o('Group '..i)==z.handle and math.abs(z.handle:GetFader(master)-z.last)<.2 then
+    z.handle:SetFader({token='FaderMaster',value=z.base})
+   end
+  end)
+  ok=ok and restored
+ end
+ if resume then restoreRotation(b.cue) end
+ assert(ok,'Check the stage group masters')
+end
+local function buildTick(b)
+ if build~=b then return end
+ if showname()~=SHOW or station()~=STATION then build=nil;return end
+ local now=Time()
+ if not readyForBuild() or active(160) then releaseBuild(false);return end
+ if owner~=b.owner or now>=expires or now-b.at>1 or now<b.at then releaseBuild(true);return end
+ local bpm=buildBpm()
+ if not bpm then releaseBuild(true);return end
+ b.beats=b.beats+(now-b.at)*bpm/60
+ b.at=now
+ -- Let the existing automatic PAR swells release before sampling the faders.
+ if #b.zones==0 then
+  for i,name in ipairs(zones)do
+   local g=o('Group '..i)
+   assert(g and g.Name==name and g:Get('MODE')=='Scaling')
+   local base=g:GetFader(master)
+   b.zones[i]={handle=g,base=base,last=base}
+  end
+ end
+ local beats=b.beats
+ local section=math.min(4,math.floor(beats/8)+1)
+ local depth=math.min(1,beats/2)*(.18+.0125*math.min(32,beats))
+ local cycles={beats/4,beats/2,beats,beats}
+ local turn=cycles[section]
+ for i,z in ipairs(b.zones)do
+  if o('Group '..i)~=z.handle or math.abs(z.handle:GetFader(master)-z.last)>.2 then
+   releaseBuild(true);return
+  end
+  local offset=b.pattern.offsets[i]
+  if b.pattern.name=='mirror' and section%2==0 then offset=offset+.5 end
+  if b.pattern.name=='cascade' and section==3 then offset=-offset end
+  local dip=.5-.5*math.cos(2*math.pi*(turn-offset))
+  if section==4 then
+   -- Converge on the downbeat over the last eight beats, then keep rolling.
+   local mix=math.min(1,(beats-24)/8)*.8
+   local pulse=.5-.5*math.cos(2*math.pi*turn)
+   dip=dip*(1-mix)+pulse*mix
+  end
+  local target=z.base*(1-depth*dip)
+  z.handle:SetFader({token='FaderMaster',value=target})
+  z.last=target
+ end
+ Timer(b.run,.04,1)
+end
+local function beginBuild(nonce,ip)
+ if build then
+  if build.pending==nonce then return end
+  return build.pending and 'busy_start' or buildStatus()
+ end
+ if not readyForBuild() then return 'build_idle' end
+ if Time()-lastTempo>4 or not buildBpm() then return 'build_no_tempo' end
+ local quick=o('Plugin 908')
+ local untilTime=quick and tonumber(tostring(quick.Note):match('^busy|([%d.]+)$'))
+ if untilTime and Time()<=untilTime then return 'busy_start' end
+ local b={owner=owner,at=Time(),beats=0,pattern=patterns[nextPattern],zones={},pending=nonce,ip=ip}
+ if active(160) then
+  local timer=o('Sequence 160')
+  local since=tonumber(tostring(timer.Note):match('^(%d+)|'))
+  if since and os.time()-since<3 then return 'busy_start' end
+  b.cue=tostring(timer:Get('CurrentCue')):match('^Sequence 160%.(%d+)$')
+  if not b.cue or not o('Plugin 905') or not o('Sequence 160 Cue '..b.cue) then return 'control_error' end
+ end
+ b.run=function()
+  if build~=b then return end
+  local ok=pcall(buildTick,b)
+  if not ok then pcall(releaseBuild,true) end
+  if b.pending and showname()==SHOW and station()==STATION then
+   b.pending=nil
+   if build==b then nextPattern=nextPattern%#patterns+1 end
+   recent[nonce]=build==b and buildStatus() or 'control_error'
+   reply(nonce,recent[nonce],ip)
+  end
+ end
+ build=b
+ local ok=pcall(function()
+  if b.cue then command('Off Sequence 160') end
+  Timer(b.run,.18,1)
+ end)
+ if not ok then pcall(releaseBuild,true) end
+end
 local function releaseAim(resume)
  local h=held
  if not h then return end
  assert(discoCue()==h.seq,'Aim changed')
  command('Off Sequence 696')
- if resume and h.cue and moving() and not active(160) then
-  local p=assert(o('Plugin 905'))
-  p.Note='retime|'..h.cue..'|'..string.format('%.3f',Time()+10)
-  command('Goto Cue '..h.cue..' Sequence 160')
- end
+ if resume then restoreRotation(h.cue) end
  held=nil
 end
-local function aim()
- if starting or opening or pendingEarlyClean then return 'busy_start' end
+local function aim(nonce,ip)
+ if build or starting or opening or pendingEarlyClean then return 'busy_start' end
  local s=discoCue()
  if not s then return 'disco_unavailable' end
- if held then return held.seq==s and 'disco_active' or 'control_error' end
+ if held and held.pending then
+  if held.pending==nonce then return end
+  return 'busy_start'
+ end
+ if held then return held.seq==s and active(696) and 'disco_active' or 'control_error' end
  if not moving() or active(697) then return 'disco_idle' end
  if active(696) then return 'control_error' end
  local q=o('Plugin 908')
  local busy=q and tonumber(tostring(q.Note):match('^busy|([%d.]+)$'))
  if busy and Time()<=busy then return 'control_error' end
- local h={seq=s}
+ local h={seq=s,pending=nonce}
+ local mine=generation
  if active(160) then
   local r=o('Sequence 160')
   local since=tonumber(tostring(r.Note):match('^(%d+)|'))
@@ -149,14 +290,27 @@ local function aim()
  local ok=pcall(function()
   if h.cue then command('Off Sequence 160') end
   command('Goto Cue 1 Sequence 696')
-  assert(active(696))
+  -- The XT accepts Goto before playback is visible to Lua.
+  Timer(function()
+   if showname()~=SHOW or station()~=STATION then return end
+   local result='control_error'
+   if held==h and mine==generation then
+    h.pending=nil
+    if discoCue()==s and active(696) and moving() then
+     result='disco_active'
+    else
+     pcall(releaseAim,true)
+    end
+   end
+   recent[nonce]=result
+   reply(nonce,result,ip)
+  end,.3,1)
  end)
  if not ok then pcall(releaseAim,true) return 'control_error' end
- return 'disco_active'
 end
-local function clubstart(nonce,ip,who)
- if held then
-  local ok=pcall(releaseAim,true)
+local function clubstart(nonce,ip,who,resumeOnly)
+ if build or held or resumeOnly then
+  local ok=pcall((build or resumeOnly) and releaseBuild or releaseAim,true)
   local result=ok and 'resumed' or 'control_error'
   if nonce then recent[nonce]=result end
   reply(nonce,result,ip)
@@ -246,6 +400,7 @@ local function utility(action,nonce,ip)
   if nonce then recent[nonce]=result;reply(nonce,result,ip)else Printf('Club control: %s',result)end
  end
  local function clearEffects()
+  releaseBuild(false)
   releaseAim(false)
   releaseEarlyClean();stopHaze()
   command('Off Sequence 160');command("Plugin 902 'disable'")
@@ -351,8 +506,9 @@ return function(_,arg)
   if payload=='fog' then result=burstSequence() and 'fog_ready' or 'fog_unavailable'
   elseif payload=='early_clean' then result=earlyCleanReady() and 'early_clean_ready' or 'early_clean_unavailable' end
   if payload=='disco' then
-   result=held and 'disco_active' or discoCue() and 'disco_ready' or 'disco_unavailable'
+   result=held and not held.pending and held.seq==discoCue() and active(696) and 'disco_active' or discoCue() and 'disco_ready' or 'disco_unavailable'
   end
+  if payload=='buildup' then result=buildStatus() end
   reply(nonce,result,ip);return
  end
  if op=='claim'then
@@ -361,10 +517,17 @@ return function(_,arg)
  end
  if owner~=who then reply(nonce,'not_owner',ip);return end
  if op=='heartbeat'then expires=Time()+12;reply(nonce,'heartbeat',ip)
- elseif op=='release'then owner,label,expires='','-',0;reply(nonce,'released',ip)
+ elseif op=='release'then owner,label,expires='','-',0;pcall(releaseBuild,true);reply(nonce,'released',ip)
  elseif op=='start'then clubstart(nonce,ip,who)
+ elseif op=='resume' and payload=='-' then clubstart(nonce,ip,who,true)
+ elseif op=='buildup' and payload=='-' then
+  local ok,result=pcall(beginBuild,nonce,ip)
+  if ok and not result then return end
+  recent[nonce]=ok and result or 'control_error'
+  reply(nonce,recent[nonce],ip)
  elseif op=='disco' and payload=='-' then
-  local ok,result=pcall(aim)
+  local ok,result=pcall(aim,nonce,ip)
+  if ok and not result then return end
   recent[nonce]=ok and result or 'control_error'
   reply(nonce,recent[nonce],ip)
  elseif op=='early_clean' and payload=='-' then
@@ -379,10 +542,10 @@ return function(_,arg)
   reply(nonce,'normal',ip)
  elseif op=='tempo'then
   local n=tonumber(payload);if not n or n<30 or n>225 or not payload:match('^[%d.]+$')then reply(nonce,'bad_tempo',ip);return end
-  command('Master 3.4 At BPM '..string.format('%.3f',n));reply(nonce,'tempo',ip)
+  command('Master 3.4 At BPM '..string.format('%.3f',n));lastTempo,lastBpm=Time(),n;reply(nonce,'tempo',ip)
  elseif op=='track'then
   if payload~='cdj'and payload~='serato'then reply(nonce,'bad_source',ip);return end
-  if opening then reply(nonce,'track',ip);return end
+  if opening or build then reply(nonce,'track',ip);return end
   command("Plugin 902 'track_"..payload.."'");reply(nonce,'track',ip)
  end
  -- Only the small start-request cache is retained; heartbeats/tempo never modify show data.

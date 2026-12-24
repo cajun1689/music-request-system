@@ -6,6 +6,7 @@
   let pending = false;
   let revision = 0;
   let actionError = null;
+  const builds = { runway: 'Runway', mirror: 'Mirror', cascade: 'Cascade' };
   const adapter = el('booth-adapter');
   let loadingAdapters = false;
   let selectedAdapter = '';
@@ -49,6 +50,20 @@
     el('lighting-state').className = 'status-badge ' + (s.state === 'ready' ? 'connected' : 'idle');
     const lines = [];
     const discoActive = s.state === 'ready' && s.disco === 'active';
+    const build = s.state === 'ready' && builds[s.buildup];
+    const tempoReady = s.bpm >= 30 && s.bpm <= 225;
+    const buildButton = el('lighting-buildup');
+    buildButton.disabled = pending || !s.enabled || s.state !== 'ready' || s.buildup !== 'ready' ||
+      s.opening || discoActive || !tempoReady;
+    buildButton.textContent = build || 'Build Up';
+    buildButton.className = build ? 'btn secondary active' : 'btn secondary';
+    const buildStatus = el('lighting-build-status');
+    let hint = '32 beats, then hold. Press Start Club Night to return.';
+    if (build) hint = 'Press Resume on the drop to bring back the previous look.';
+    else if (s.state === 'ready' && s.buildup === 'unavailable') hint = 'Install Build Up on the booth MA.';
+    else if (s.state === 'ready' && (s.buildup === 'idle' || s.opening || discoActive)) hint = 'Available during Club Night after the opening.';
+    else if (s.state === 'ready' && !tempoReady) hint = 'Waiting for live A9 or CDJ tempo.';
+    if (buildStatus.textContent !== hint) buildStatus.textContent = hint;
     const discoMessage = discoActive ? 'Disco Ball is on. Start Club Night resumes the previous movement without the opening.'
       : s.state === 'ready' && s.disco === 'unavailable' ? 'Disco Ball needs the updated booth MA show.' : '';
     const discoStatus = el('lighting-disco-status');
@@ -67,15 +82,16 @@
         lines.push('CH ' + d.channel + ' · Fader ' + fader + ' · ' + air + ' · CDJ ' + d.player + ' ' + deck);
       }
       if (s.opening) lines.push('30-second opening: movers only, white phased pulses and wide slow movement. Normal club automation follows.');
-      lines.push('Track colors: ' + (s.colors ? 'On' : 'Manual') + ' · Rotation: ' + (s.timer ? 'On' : 'Off'));
+      if (build) lines.push('Build Up · ' + build + ' · Previous look held');
+      else lines.push('Track colors: ' + (s.colors ? 'On' : 'Manual') + ' · Rotation: ' + (s.timer ? 'On' : 'Off'));
       if (s.lastTrack) lines.push('Last track change: ' + s.lastTrack);
     }
     if (!lines.length) lines.push(s.enabled ? 'Waiting for the booth MA. No club look has been started.' : 'Off. No lighting connectors running.');
     el('lighting-detail').textContent = lines.join('\n');
     el('lighting-remote').disabled = pending || !s.address;
     el('lighting-start').disabled = pending || (s.enabled && s.state !== 'ready');
-    el('lighting-start').textContent = discoActive ? 'Start Club Night · Resume' : 'Start Club Night';
-    el('lighting-disco').disabled = pending || !s.enabled || s.state !== 'ready' || s.opening || s.disco !== 'ready';
+    el('lighting-start').textContent = build || discoActive ? 'Start Club Night · Resume' : 'Start Club Night';
+    el('lighting-disco').disabled = pending || !!build || !s.enabled || s.state !== 'ready' || s.opening || s.disco !== 'ready';
     el('lighting-disco').textContent = discoActive ? 'Disco Ball · On' : 'Disco Ball';
     el('lighting-disco').className = discoActive ? 'btn secondary active' : 'btn secondary';
     el('lighting-early-clean').disabled = el('lighting-start').disabled;
@@ -118,7 +134,9 @@
   bridge.getLightingStatus().then(update);
   el('lighting-enabled').addEventListener('change', function () { const enabled = this.checked; action(() => bridge.setLightingEnabled(enabled)); });
   el('lighting-find').addEventListener('click', () => action(() => bridge.findLighting(el('lighting-address').value)));
-  el('lighting-start').addEventListener('click', () => action(() => bridge.startClubNight()));
+  el('lighting-start').addEventListener('click', () => action(() =>
+    state && builds[state.buildup] ? bridge.resumeBuildUp() : bridge.startClubNight()));
+  el('lighting-buildup').addEventListener('click', () => action(() => bridge.buildUp()));
   el('lighting-disco').addEventListener('click', () => action(() => bridge.discoBall()));
   el('lighting-stop').addEventListener('click', () => action(() => bridge.stopClubShow(), true));
   el('lighting-fog').addEventListener('click', () => action(() => bridge.fogBurst(), false, 'Booth accepted the 30s burst.'));

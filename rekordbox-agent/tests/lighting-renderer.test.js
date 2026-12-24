@@ -6,6 +6,27 @@ function fixture(overrides={}){
  vm.runInNewContext(fs.readFileSync('src/renderer/lighting.js','utf8'),{window:{bridge},document:{getElementById:node}});
  return{node,state,update:s=>update(s),click:id=>node(id).handlers.click()};
 }
+test('Build Up needs a live clock and ready booth. The main button returns to the held look',async()=>{
+ let starts=0,returns=0,builds=0;
+ const f=fixture({
+  buildUp:async()=>{builds++;return {...f.state,buildup:'mirror'};},
+  resumeBuildUp:async()=>{returns++;return {...f.state,buildup:'ready'};},
+  startClubNight:async()=>{starts++;return f.state;}
+ });
+ await Promise.resolve();
+ const button=f.node('lighting-buildup');
+ for(const patch of [{state:'standby'},{enabled:false},{opening:true},{disco:'active'},{bpm:null},{buildup:'unavailable'},{buildup:'idle'}]){
+  f.update({...f.state,buildup:'ready',...patch});assert.equal(button.disabled,true);
+ }
+ f.update({...f.state,buildup:'ready',disco:'ready'});assert.equal(button.disabled,false);
+ await f.click('lighting-buildup');
+ assert.equal(builds,1);assert.equal(button.disabled,true);assert.equal(button.textContent,'Mirror');
+ assert.match(f.node('lighting-start').textContent,/Resume/);
+ assert.equal(f.node('lighting-disco').disabled,true);
+ assert.equal(f.node('lighting-stop').disabled,false);
+ await f.click('lighting-start');assert.equal(returns,1);assert.equal(starts,0);
+ assert.equal(f.node('lighting-start').textContent,'Start Club Night');
+});
 test('club lighting distinguishes silent faders, stale inputs and missing track IDs',()=>{
  const f=fixture(),text=()=>f.node('lighting-detail').textContent;
  const status={...f.state,a9USB:true,a9Fresh:true,deckReadout:[

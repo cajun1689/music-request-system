@@ -371,6 +371,57 @@ test('Failed Disco Ball playback restores rotation and clears the pending return
  assert(not aim.active and rotation.active and rotation.cue==7)
  assert(calls('Goto Cue 7 Sequence 160')==1);unchanged()
 `));
+// The XT accepts Goto and Off before the next playback frame is visible.
+const delayedDisco = discoRig+`
+ local original=Cmd
+ local nonce=string.rep('2',32)
+ local dropAim=false
+ lastReply=''
+ function Cmd(s)
+  local start=s=='Goto Cue 1 Sequence 696'
+  if not start and s~='Off Sequence 696'then return original(s) end
+  commands[#commands+1]=s
+  if not (start and dropAim)then
+   Timer(function()aim.active=start;if start then aim.cue=1 end end,.01,1)
+  end
+  return 'OK'
+ end
+`;
+test('Delayed Disco Ball playback acknowledges the original request at 300 ms and resumes once',()=>run(delayedDisco+`
+ request('disco',owner,nonce)
+ assert(not aim.active and lastReply=='')
+ advance(.01);assert(aim.active and not rotation.active)
+ request('disco',owner,nonce)
+ advance(.29);assert(lastReply=='' and calls('Goto Cue 1 Sequence 696')==1)
+ advance(.3);assert(lastReply:find('|'..nonce..'|disco_active|',1,true),lastReply)
+ assert(aim.active and not rotation.active);unchanged()
+ expect('start','3','resumed')
+ assert(not aim.active and rotation.active and rotation.cue==7)
+ assert(calls('Goto Cue 7 Sequence 160')==1);unchanged()
+`));
+test('Stop supersedes delayed Disco Ball confirmation without reactivating the aim or rotation',()=>run(delayedDisco+`
+ request('disco',owner,nonce)
+ advance(.02);assert(aim.active and not rotation.active)
+ local stop=string.rep('3',32)
+ request('stop',owner,stop)
+ advance(3);assert(lastReply:find('|'..stop..'|stopped|',1,true),lastReply)
+ assert(not aim.active and not rotation.active and object('Master 2.1').master==0)
+ assert(calls('Goto Cue 7 Sequence 160')==0 and calls('Goto Cue 1 Sequence 696')==1)
+ for _,s in ipairs(commands)do assert(not s:find('|disco_active|',1,true),s)end
+ expect('hello','4','disco_ready',owner,'disco')
+`));
+test('Delayed Disco Ball check restores rotation when the accepted cue never plays and allows a retry',()=>run(delayedDisco+`
+ dropAim=true
+ request('disco',owner,nonce)
+ advance(.29);assert(lastReply=='' and not aim.active and not rotation.active)
+ advance(.3);assert(lastReply:find('|'..nonce..'|control_error|',1,true),lastReply)
+ expect('hello','3','disco_ready',owner,'disco')
+ assert(not aim.active and rotation.active and rotation.cue==7)
+ assert(calls('Goto Cue 7 Sequence 160')==1);unchanged()
+ dropAim=false
+ expect('disco','4','disco_active')
+ assert(aim.active and not rotation.active);unchanged()
+`));
 test('Returning from Disco Ball respects a blackout and keeps rotation off',()=>run(discoRig+`
  expect('disco','2','disco_active')
  object('Master 2.1').master=0
@@ -418,3 +469,127 @@ for(const [action,result] of [['stop','stopped'],['white','white'],['early_clean
   assert(lastReply:find('|started|',1,true) and object('Sequence 121').cue==12)
   assert(not aim.active and not rotation.active and calls('Goto Cue 7 Sequence 160')==0)
  `));
+
+const buildRig=discoRig+`
+ local zoneNames={'Stage Movers','Dance Movers','Garage Movers','Up Stage PARs','Down Stage PARs','Side PARs'}
+ local zones={}
+ local speed=object('Master 3.4')
+ speed.Name='A9 Club BPM'
+ speed.bpm=120
+ function speed:GetFaderText()return self.bpm..' *B' end
+ local base={84,100,75,93,0,45}
+ for id,name in ipairs(zoneNames)do
+  local g=object('Group '..id)
+  g.Name=name
+  g.master=base[id]
+  function g:Get(key)assert(key=='MODE');return 'Scaling'end
+  function g:SetFader(opt)
+   assert(opt.token=='FaderMaster' and opt.value<=base[id]+.001 and opt.value>=0)
+   self.master=opt.value
+  end
+  zones[id]=g
+ end
+ local function restored()
+  for id,g in ipairs(zones)do assert(g.master==base[id],'trim lost '..id)end
+  unchanged()
+  assert(not aim.active)
+ end
+ object('Sequence 121').cue=18;object('Sequence 121').active=true
+ object('Sequence 114').temp=47;object('Sequence 114').active=true
+ local function checkLook()
+  assert(object('Sequence 121').cue==18 and object('Sequence 114').temp==47)
+  assert(object('Sequence 698').master==50 and object('Sequence 698').active)
+  assert(object('Master 2.1').master==100 and object('Plugin 902').Note=='on|auto')
+  assert(calls("Plugin 902 'track_serato'")==0 and calls("Plugin 902 'track_cdj'")==0)
+  unchanged()
+ end
+ local function tempo(bpm)
+  speed.bpm=bpm
+  request('tempo',owner,string.rep('b',32),tostring(bpm))
+ end
+ tempo(120)
+`;
+test('three build banks follow live tempo, hold at peak and resume the exact look and timer',()=>run(buildRig+`
+ expect('hello','2','build_ready',owner,'buildup')
+ expect('buildup','3','not_owner',other)
+ expect('buildup','4','build_runway')
+ expect('buildup','4','build_runway')
+ expect('buildup','5','build_runway')
+ assert(not rotation.active and calls('Off Sequence 160')==1)
+ assert(zones[1].master<base[1] and zones[5].master==0)
+ expect('track','6','track',owner,'cdj')
+ expect('track','7','track',owner,'serato')
+ expect('disco','8','busy_start')
+ for i=1,5 do
+  advance(now+5);expect('heartbeat','9','heartbeat')
+  assert(not rotation.active and zones[2].master<=100)
+ end
+ expect('hello','a','build_runway',owner,'buildup')
+ checkLook()
+ expect('resume','c','resumed')
+ assert(rotation.active and rotation.cue==7 and calls('Goto Cue 7 Sequence 160')==1)
+ expect('resume','d','resumed')
+ restored();checkLook()
+ tempo(125);expect('buildup','e','build_mirror')
+ bridge(nil,'manual_start');advance(now+1);restored()
+ tempo(100);expect('buildup','f','build_cascade')
+ expect('start','0','resumed');restored();checkLook()
+`));
+test('immediate return cancels a pending build and a late retry cannot restart it or cancel Disco Ball',()=>run(buildRig+`
+ request('buildup',owner,string.rep('2',32))
+ advance(.05)
+ expect('resume','3','resumed')
+ expect('buildup','2','control_error')
+ assert(rotation.active);restored()
+ expect('disco','4','disco_active')
+ expect('resume','5','resumed')
+ assert(aim.active)
+ expect('start','6','resumed');restored()
+ expect('buildup','7','build_runway')
+`))
+test('a failed group write restores the previous frame and restarts rotation',()=>run(buildRig+`
+ expect('buildup','2','build_runway')
+ local original=zones[4].SetFader
+ function zonesError(g,opt)g.SetFader=original;error('write failed')end
+ zones[4].SetFader=zonesError
+ advance(now+.15)
+ assert(rotation.active);restored()
+`))
+test('beat integration follows a tempo change inside a running build',()=>run(buildRig+`
+ request('buildup',owner,string.rep('2',32))
+ advance(1.01)
+ local low=zones[1].master
+ tempo(60);advance(2.01)
+ assert(zones[1].master>low and zones[1].master<base[1]-.5)
+ advance(3.01);assert(zones[1].master>base[1]-.2)
+ expect('resume','3','resumed');restored()
+`));
+test('operator trims win, lost leases unwind, and a late resume cannot replay the white opening',()=>run(buildRig+`
+ expect('buildup','2','build_runway')
+ zones[2].master=25;base[2]=25
+ advance(now+.3);restored();assert(rotation.active)
+ expect('buildup','3','build_mirror')
+ advance(now+13);restored();assert(rotation.active)
+ expect('claim','4','claimed')
+ expect('resume','5','resumed')
+ checkLook()
+ rotation.active=false;tempo(90);expect('buildup','6','build_cascade')
+ expect('release','7','released');restored();assert(not rotation.active)
+`));
+test('idle, wrong names, missing clock and an interrupted build never seize levels',()=>run(buildRig+`
+ now=5;expect('buildup','2','build_no_tempo')
+ tempo(125);object('Master 2.1').master=0
+ expect('buildup','3','build_idle')
+ object('Master 2.1').master=100;zones[4].Name='wrong'
+ expect('buildup','4','control_error');restored();assert(rotation.active)
+ zones[4].Name=zoneNames[4]
+ expect('buildup','5','build_runway');object('Master 2.1').master=0
+ advance(now+1);restored();assert(not rotation.active and object('Master 2.1').master==0)
+`));
+for(const action of ['stop','white','early_clean']) test(action+' takes priority over Build Up without delayed rotation',()=>run(buildRig+earlyScene+`
+ expect('buildup','2','build_runway')
+ bridge(nil,'manual_${action}');advance(40)
+ assert(not rotation.active and calls('Goto Cue 7 Sequence 160')==0)
+ assert(object('Master 2.1').master==${action==='stop'?0:100})
+ assert(object('Sequence 697').active==${action==='early_clean'})
+`));

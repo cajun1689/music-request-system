@@ -1556,6 +1556,12 @@ ipcMain.handle("lighting-disco", event => {
   if (isQuitting || !lighting || event.sender !== mainWindow?.webContents) throw new Error("Lighting is unavailable");
   return lighting.startClub("disco");
 });
+for (const scene of ["buildup", "resume"] as const) {
+  ipcMain.handle(`lighting-${scene}`, event => {
+    if (isQuitting || !lighting || event.sender !== mainWindow?.webContents) throw new Error("Lighting is unavailable");
+    return lighting.startClub(scene);
+  });
+}
 ipcMain.handle("lighting-early-clean", async () => {
   if (!lighting) throw new Error("Lighting is unavailable");
   eqCheck?.stop();

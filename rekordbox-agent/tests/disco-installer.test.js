@@ -10,14 +10,16 @@ const installed=Buffer.concat(parts).toString()
 // The venue export is pinned to the exact pre-upgrade plugins. It must keep
 // Gaslight's 5% haze setting when the generic controller ships with 7%.
 const sources=[...installed.matchAll(/\[====\[([\s\S]*?)\]====\]/g)].map(m=>m[1])
-assert.equal(sources.length,3)
-const [previous,controller,rotation]=sources
+assert.equal(sources.length,4)
+const [previous,controller,rotation,swells]=sources
 const digest=s=>require('node:crypto').createHash('sha256').update(s).digest('hex')
 assert.equal(digest(previous),'0ed9ccc04c64cdd9ea0d295e535c9c40a015dc6c3810f0ddb83548286453da01')
 assert.equal(digest(rotation),'e508eb2847550b091064317daa12cebcfdd4cd7ae50080fb14818d84d4049f13')
+assert.equal(digest(swells),'866e10ff4d740e58ef4fc953397a4584052013b0d21249f02a7a87230caf69be')
 const plug=id=>id===905?rotation:previous
-const current=read('GaslightBridge.lua').replace('CLUB_HAZE_PERCENT=7','CLUB_HAZE_PERCENT=5')
-assert.equal(controller,current)
+// Build Up upgrades this specific deployed controller. Keep the prerequisite pinned.
+const current=controller
+assert.equal(digest(current),'320950b6c25d76238a04148d4b713b7e6154700f6d1f7a83b0382162cac54e98')
 const encode=s=>'<Block Base64="'+Buffer.from(s).toString('base64')+'"/>'
 const header=`
 local patch={[202]=116,[203]=132,[204]=148,[205]=164,[208]=218,[209]=237,[211]=397,[213]=429,[214]=445,[215]=461,[216]=477,[217]=493}
@@ -76,6 +78,14 @@ function run(code){
  try{const status=lauxlib.luaL_dostring(L,to_luastring(header+code))
  if(status!==lua.LUA_OK)assert.fail(to_jsstring(lua.lua_tostring(L,-1)))} finally{lua.lua_close(L)}
 }
+test('accepts the exact zone dimmer rotation without replacing it',()=>run(`
+ local known=[===[${encode(swells)}]===]
+ files[905]=known
+ install();assert(report:match('ready') and files[905]==known,report)
+ local n=#calls
+ files[905]=[===[${encode(swells+' -- unknown edit')}]===]
+ install();assert(report:match('stopped') and #calls==n,report)
+`))
 test('verified readback, no intensity or color, no play, install twice',()=>run(`
  install();assert(report:match('ready'),report);assert(old.FileContent==new and not writing)
  local sum=0
@@ -88,7 +98,38 @@ test('verified readback, no intensity or color, no play, install twice',()=>run(
   end
  end end
  assert(sum==71526395,tostring(sum))
+ assert(tonumber(objects['Sequence 696 Cue 1 Part 0'].CueInFade)==1)
+ assert(tonumber(objects['Sequence 696']:Children()[1][1].CueInFade)==2)
  local n=#calls;install();assert(report:match('ready') and #calls==n,report)
+`))
+test('only the verified two-second entry changes on upgrade',()=>run(`
+ install();assert(report:match('ready'),report)
+ local cue=objects['Sequence 696 Cue 1 Part 0']
+ local off=objects['Sequence 696']:Children()[1][1]
+ local n=#calls
+ cue.CueInFade='2'
+ off.CueInFade='3'
+ install();assert(report:match('stopped') and cue.CueInFade=='2' and off.CueInFade=='3',report)
+ off.CueInFade='2'
+ failed=true
+ install();assert(report:match('stopped') and cue.CueInFade=='2',report)
+ failed=false
+ cue.CueInFade='1.5'
+ install();assert(report:match('stopped') and cue.CueInFade=='1.5',report)
+ cue.CueInFade='2'
+ install();assert(report:match('ready') and cue.CueInFade=='1' and off.CueInFade=='2',report)
+ assert(#calls==n and old.FileContent==new)
+`))
+test('failed fade verification restores the previous entry',()=>run(`
+ install();assert(report:match('ready'),report)
+ local cue=objects['Sequence 696 Cue 1 Part 0']
+ cue.CueInFade='2'
+ local read=GetPresetData
+ function GetPresetData(h)
+  if cue.CueInFade=='1' then error('Readback failed') end
+  return read(h)
+ end
+ install();assert(report:match('stopped') and cue.CueInFade=='2' and old.FileContent==new,report)
 `))
 for (const p of ['gm=100',"objects['Fixture 205'].Patch='2.222'","objects['Sequence 696']={Name='Other',HasActivePlayback=active}","files[905]='wrong'","files[930]='wrong'","objects['Sequence 101'].OffWhenOverridden=true","selected=12"]) test('no write if '+p,()=>run(p+";install();assert(report:match('stopped') and #calls==0 and old.FileContent==prev,report)"))
 test('bad controller readback rolls back and leaves blind off',()=>run("failed=true;install();assert(report:match('stopped') and not writing and old.FileContent==prev and not objects['Sequence 696'], report)"))
