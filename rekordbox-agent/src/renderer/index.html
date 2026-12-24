@@ -240,6 +240,9 @@
     #lighting-disco.active, #lighting-buildup.active { background: var(--accent); color: white; opacity: 1; }
     #lighting-build-row { align-items: center; gap: 10px; }
     #lighting-buildup { min-width: 108px; }
+    #lighting-code { width: 125px; letter-spacing: 1px; margin: 0; }
+    #lighting-share-detail { font-size: 12px; line-height: 1.4; color: var(--text-dim); }
+    #lighting-invite { font: bold 16px monospace; letter-spacing: 2px; }
     #lighting-build-status { flex: 1; font-size: 11px; line-height: 1.35; color: var(--text-dim); }
     #lighting-actions .btn { padding-inline: 7px; }
     #lighting-disco { min-width: 126px; }
@@ -589,6 +592,13 @@
       </div>
       <div class="btn-row"><button class="btn secondary" id="lighting-disco" disabled>Disco Ball</button><button class="btn secondary" id="lighting-fog">Fog Burst · 100% for 30s</button></div>
       <div id="lighting-action-feedback" role="status" style="font-size:12px"></div>
+      <div class="btn-row" id="lighting-share-row">
+        <button class="btn secondary" id="lighting-share" style="display:none">Share Lights</button>
+        <span id="lighting-invite"></span>
+        <input id="lighting-code" inputmode="numeric" autocomplete="off" maxlength="8" aria-label="Music DJ's eight-digit code" placeholder="8-digit code">
+        <button class="btn secondary" id="lighting-join">Join Lights</button>
+      </div>
+      <div id="lighting-share-detail" role="status"></div>
       <div id="lighting-disco-status" role="status" style="font-size:12px"></div>
       <p style="font-size:11px;color:var(--text-dim);margin:6px 0">Disco Ball holds the saved aim. Press Start Club Night to resume the previous movement. Stop Show turns lights and automation off. White Only holds steady white.</p>
       <button class="btn secondary" id="lighting-normal" style="display:none">End Opening Now</button>

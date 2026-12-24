@@ -6,6 +6,17 @@ function fixture(overrides={}){
  vm.runInNewContext(fs.readFileSync('src/renderer/lighting.js','utf8'),{window:{bridge},document:{getElementById:node}});
  return{node,state,update:s=>update(s),click:id=>node(id).handlers.click()};
 }
+test('second operator joins and leaves with no music or fog',async()=>{
+ const f=fixture({joinLights:async code=>{
+   assert.equal(code,'73527283');return {...f.state,guest:true,buildup:'ready'};
+ },setLightingEnabled:async enabled=>{assert.equal(enabled,false);return {...f.state,state:'off',enabled:false};}});
+ await Promise.resolve();f.update({...f.state,state:'off',enabled:false});
+ f.node('lighting-code').value='73527283';await f.click('lighting-join');
+ assert.equal(f.node('lighting-code').value,'');assert.equal(f.node('lighting-enabled').checked,false);
+ assert.equal(f.node('lighting-join').textContent,'Leave Lights');assert.equal(f.node('lighting-fog').disabled,true);
+ for(const b of ['start','stop','white','buildup'])assert.equal(f.node('lighting-'+b).disabled,false);
+ await f.click('lighting-join');assert.equal(f.node('lighting-join').textContent,'Join Lights');
+});
 test('Build Up needs a live clock and ready booth. The main button returns to the held look',async()=>{
  let starts=0,returns=0,builds=0;
  const f=fixture({

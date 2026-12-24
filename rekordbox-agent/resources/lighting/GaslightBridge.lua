@@ -22,14 +22,48 @@ local function private(s)
  local t={a,b,c,d};for _,v in ipairs(t)do if tonumber(v)>255 or tostring(tonumber(v))~=v then return false end end
  a,b=tonumber(a),tonumber(b);return a==10 or(a==172 and b>=16 and b<=31)or(a==192 and b==168)
 end
-local function expire()if Time()>=expires then owner,label,expires='','-',0 end end
+local ownerIP,guest,invite
+local lastTempo,lastBpm=-math.huge,nil
+local routes={}
+local function clearShare()
+ guest,invite=nil,nil
+end
+local function expire()
+ local now=Time()
+ if now>=expires then
+  owner,label,expires,ownerIP='','-',0,nil
+  lastTempo,lastBpm=-math.huge,nil
+  clearShare()
+ end
+ if guest and now>=guest.untilTime then guest=nil end
+ if invite and now>=invite.untilTime then invite=nil end
+ for key,r in pairs(routes)do if now>=r.untilTime then routes[key]=nil end end
+end
+-- Guest responses go to a dedicated UDP destination. Never retarget the
+-- primary's queued SendOSC row or disclose its controller ID to the guest.
+local function direct(ip,value)
+ local function osc(s)return s..string.rep(string.char(0),4-#s%4)end
+ local socket=require('socket').udp()
+ socket:settimeout(0)
+ socket:sendto(osc('/djbridge/status')..osc(',s')..osc(value),ip,9150)
+ socket:close()
+end
 local function reply(nonce,result,ip)
  if not nonce then Printf('Club start: %s',result);return end
  expire()
- local row=o('OSC '..OSC_ROW);if not row then return end
- row.DestinationIP=ip
  local seconds=math.max(0,math.min(12,math.ceil(expires-Time())))
  local colors=o('Plugin 902')and tostring(o('Plugin 902').Note):match('^on|')~=nil
+ local route=routes[nonce]
+ if route and route.ip==ip then
+  routes[nonce]=nil
+  local current=guest and guest.id==route.who and guest.ip==ip
+  local bpm=Time()-lastTempo<=4 and lastBpm or 0
+  local value=table.concat({'djbridge1',nonce,result,PROFILE,SHOW,STATION,current and guest.id or '-',label,current and seconds or 0,'1',active(160)and'1'or'0',colors and'1'or'0',opening and'1'or'0',string.format('%.3f',bpm)},'|')
+  direct(ip,value)
+  return
+ end
+ local row=o('OSC '..OSC_ROW);if not row then return end
+ row.DestinationIP=ip
  local value=table.concat({'djbridge1',nonce,result,PROFILE,SHOW,STATION,owner~=''and owner or'-',label,seconds,'1',active(160)and'1'or'0',colors and'1'or'0',opening and'1'or'0'},'|')
  Cmd('SendOSC '..OSC_ROW..' "/djbridge/status,s,'..value..'"') if result=='heartbeat' or result=='released' then pcall(function() local p=o('Plugin 931') if p and p.Name=='FNM Visuals' then local msg=result=='heartbeat' and 'owner:'..ip or 'unowned' Cmd('Plugin 931 '..string.char(39)..msg..string.char(39)) end end) end
 end
@@ -115,17 +149,17 @@ local function moving()
  end
  return false
 end
--- A build only attenuates the six lighting zones. The position, rhythm and
+-- A build only attenuates the eight lighting zones. The position, rhythm and
 -- palette playbacks continue under it. MA's scaling masters keep the DJ's trim.
 local build
 local nextPattern=1
-local lastTempo,lastBpm=-math.huge,nil
 local patterns={
- {name='runway', offsets={0,.25,.5,0,.25,.75}},
- {name='mirror', offsets={0,.5,0,.5,0,.5}},
- {name='cascade', offsets={0,.5,.75,.125,.375,.625}},
+ {name='runway', offsets={0,.25,.5,0,.25,.75,.875,.125}},
+ {name='mirror', offsets={0,.5,0,.5,0,.5,0,.5}},
+ {name='cascade', offsets={0,.5,.75,.125,.375,.625,.875,.25}},
 }
-local zones={'Stage Movers','Dance Movers','Garage Movers','Up Stage PARs','Down Stage PARs','Side PARs'}
+local zones={'Stage Movers','Dance Movers','Garage Movers','Up Stage PARs','Down Stage PARs','Side PARs','Bar PARs','Dedicated Strobes'}
+local restoring
 local master={token='FaderMaster'}
 local function buildBpm()
  local speed=o('Master 3.4')
@@ -151,6 +185,29 @@ local function restoreRotation(cue)
  p.Note='retime|'..cue..'|'..string.format('%.3f',Time()+10)
  command('Goto Cue '..cue..' Sequence 160')
 end
+-- Depending on the MA frame boundary we can read the preceding write.
+local function ours(z,value)
+ return math.abs(value-z.last)<.2 or (z.prev and math.abs(value-z.prev)<.2)
+end
+local function restoreTrims(b,retry)
+ if restoring~=b or build or showname()~=SHOW or station()~=STATION then return true end
+ local ok=true
+ for i,z in ipairs(b.zones)do
+  local restored=pcall(function()
+   if z.manual then return end
+   local g=o('Group '..i)
+   assert(g and g.Name==zones[i] and g:Get('MODE')=='Scaling')
+   local v=g:GetFader(master)
+   if v==z.base or (retry and math.abs(v-z.base)<.01) then return end
+   if not ours(z,v) then z.manual=true;return end
+   if retry then
+    command('FaderMaster Group '..i..' At '..string.format('%.5f',z.base))
+   else g:SetFader({token='FaderMaster',value=z.base}) end
+  end)
+  ok=ok and restored
+ end
+ return ok
+end
 local function releaseBuild(resume)
  local b=build
  if not b then return end
@@ -163,15 +220,13 @@ local function releaseBuild(resume)
   recent[nonce]='control_error'
   pcall(reply,nonce,recent[nonce],b.ip)
  end
- local ok=true
- for i,z in ipairs(b.zones)do
-  local restored=pcall(function()
-   if o('Group '..i)==z.handle and math.abs(z.handle:GetFader(master)-z.last)<.2 then
-    z.handle:SetFader({token='FaderMaster',value=z.base})
-   end
-  end)
-  ok=ok and restored
- end
+ restoring=b
+ local ok=restoreTrims(b,false)
+ Timer(function()restoreTrims(b,true)end,.12,1)
+ Timer(function()
+  restoreTrims(b,true)
+  if restoring==b then restoring=nil end
+ end,.4,1)
  if resume then restoreRotation(b.cue) end
  assert(ok,'Check the stage group masters')
 end
@@ -200,7 +255,8 @@ local function buildTick(b)
  local cycles={beats/4,beats/2,beats,beats}
  local turn=cycles[section]
  for i,z in ipairs(b.zones)do
-  if o('Group '..i)~=z.handle or math.abs(z.handle:GetFader(master)-z.last)>.2 then
+  if o('Group '..i)~=z.handle or not ours(z,z.handle:GetFader(master)) then
+   z.manual=true
    releaseBuild(true);return
   end
   local offset=b.pattern.offsets[i]
@@ -213,9 +269,11 @@ local function buildTick(b)
    local pulse=.5-.5*math.cos(2*math.pi*turn)
    dip=dip*(1-mix)+pulse*mix
   end
-  local target=z.base*(1-depth*dip)
+  -- The dedicated side fixtures already carry a beat pulse. Only trim
+  -- their brightness gently, leaving their shutter and flash rate alone.
+  local target=z.base*(1-depth*dip*(i==8 and .45 or 1))
   z.handle:SetFader({token='FaderMaster',value=target})
-  z.last=target
+  z.prev,z.last=z.last,target
  end
  Timer(b.run,.04,1)
 end
@@ -248,6 +306,7 @@ local function beginBuild(nonce,ip)
    reply(nonce,recent[nonce],ip)
   end
  end
+ if restoring then restoreTrims(restoring,true);restoring=nil end
  build=b
  local ok=pcall(function()
   if b.cue then command('Off Sequence 160') end
@@ -496,10 +555,31 @@ return function(_,arg)
  if #parts~=6 then return end
  local op,who,nonce,ip,name,payload=table.unpack(parts)
  if not validid(who)or not validid(nonce)or not private(ip)or #name<1 or #name>64 or name:find('[^%w ._-]')then return end
- -- This venue profile uses 10.10.1.0/24. Ignore other adapter addresses:
- -- SendOSC dispatch is queued and its destination row is shared by requests.
- if not ip:match('^10%.10%.1%.%d+$')then return end
+ local wired=ip:match('^10%.10%.1%.%d+$')
+ if not wired and not ip:match('^192%.168%.2%.%d+$')then return end
+ if ip:match('%.0$') or ip:match('%.255$')then return end
  expire()
+ local secondary=guest and guest.id==who and guest.ip==ip
+ if op=='join' or op=='guest' or op=='leave' or secondary then
+  routes[nonce]={ip=ip,who=who,untilTime=Time()+6}
+  if op=='join' and not secondary then
+   if invite and not guest and owner~='' and who~=owner and ip~=ownerIP then
+    invite.tries=invite.tries-1
+    if payload==invite.code then
+     invite=nil;guest={id=who,ip=ip,untilTime=Time()+12};secondary=true
+    elseif invite.tries<=0 then invite=nil end
+   end
+  end
+  if not secondary then reply(nonce,'no_share',ip);return end
+  if op=='join' or op=='guest' then
+   guest.untilTime=Time()+12;reply(nonce,'shared',ip);return
+  end
+  if op=='leave' then guest=nil;reply(nonce,'left',ip);return end
+  if not ({hello=true,start=true,resume=true,buildup=true,disco=true,early_clean=true,stop=true,white=true,normal=true})[op] then
+   reply(nonce,'not_owner',ip);return
+  end
+ elseif not wired then return
+ elseif guest and guest.ip==ip then return end
  if recent[nonce]then reply(nonce,recent[nonce],ip);return end
  if op=='hello'then
   local result='hello'
@@ -509,17 +589,25 @@ return function(_,arg)
    result=held and not held.pending and held.seq==discoCue() and active(696) and 'disco_active' or discoCue() and 'disco_ready' or 'disco_unavailable'
   end
   if payload=='buildup' then result=buildStatus() end
+  if payload=='sharing' and who==owner and ip==ownerIP then result=guest and 'sharing_active' or invite and 'sharing_open' or 'sharing_ready' end
   reply(nonce,result,ip);return
  end
  if op=='claim'then
   if owner~=''and owner~=who then reply(nonce,'busy',ip);return end
-  owner,label,expires=who,name,Time()+12;reply(nonce,'claimed',ip);return
+  owner,label,expires,ownerIP=who,name,Time()+12,ip;reply(nonce,'claimed',ip);return
  end
- if owner~=who then reply(nonce,'not_owner',ip);return end
+ if not secondary and (owner~=who or ownerIP~=ip) then reply(nonce,'not_owner',ip);return end
+ if op=='invite' then
+  if guest or #payload~=8 or not payload:match('^%d+$') then reply(nonce,'share_busy',ip);return end
+  invite={code=payload,untilTime=Time()+90,tries=5}
+  reply(nonce,'invited',ip);return
+ elseif op=='unshare' then clearShare();reply(nonce,'unshared',ip);return end
  if op=='heartbeat'then expires=Time()+12;reply(nonce,'heartbeat',ip)
  elseif op=='release'then owner,label,expires='','-',0;pcall(releaseBuild,true);reply(nonce,'released',ip)
- elseif op=='start'then clubstart(nonce,ip,who)
- elseif op=='resume' and payload=='-' then clubstart(nonce,ip,who,true)
+ elseif op=='start'then clubstart(nonce,ip,owner)
+ elseif op=='resume' and payload=='-' then clubstart(nonce,ip,owner,true)
+ elseif op=='resume' and payload=='disco' then
+  if held then clubstart(nonce,ip,owner) else reply(nonce,'resumed',ip) end
  elseif op=='buildup' and payload=='-' then
   local ok,result=pcall(beginBuild,nonce,ip)
   if ok and not result then return end

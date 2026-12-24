@@ -2,9 +2,20 @@
 
 This is the offline-tested lighting integration for Gaslight, grandMA3 2.4.2.2. Back up the venue show before installing or updating its native controller. Do not replace a working show with an unverified import.
 
-Version 1.14.11 is distributed through the normal DJ Bridge updater. Lighting remains off by default. Updating the app does not install the booth plugin, change the working legacy helpers or start the venue lights.
+Version 1.14.12 is distributed through the normal DJ Bridge updater. Lighting remains off by default. Updating the app does not install the booth plugin, change the working legacy helpers or start the venue lights.
 
 The bundled **DJ Bridge - Club Lighting Quick Guide.pdf** is the updated one-page visual reference for Start Club Night, Stop Show, White Only, and the wing brightness bank.
+
+## Two operators at Gaslight
+
+Use DJ Bridge 1.14.12 or newer on both Macs and the matching booth controller. Pair once per session.
+
+1. On the music DJ’s Mac, connect to the DJ network and turn on **Music connectors**. Once connected, press **Share Lights**.
+2. On the second Mac, connect to the booth network or club Wi-Fi. Leave **Music connectors** off. Enter the eight digits under **Club Lighting** and press **Join Lights** within 90 seconds. Use the code only once.
+3. Look for **Shared lights** on the second Mac and **Two operators connected** on the first. Both people can start and stop the show, choose White Only, Early Clean or Disco Ball, run Build Up and resume. Changes can take a few seconds to appear on the other screen.
+4. Use **Leave Lights** on the second Mac or **End Sharing** on the first. The music DJ keeps control and the current look stays up. When the music DJ disconnects, sharing ends.
+
+Only the music DJ sends tempo, track changes and visuals or can trigger Fog Burst. The second Mac receives the current tempo from the XT. If the button is dim, check the music feed and wait until the opening finishes. If the code expires, end sharing and create a new one.
 
 ## Build Up on the Gaslight booth
 
@@ -18,11 +29,11 @@ After the Club Night opening, check that Bridge shows a live A9 or CDJ tempo. Ta
 
 Each build lasts 32 beats (16 seconds at 120 BPM). The pulses go from every four beats to every two, then every beat, and come together over the last eight beats. The peak keeps pulsing until you press **Start Club Night · Resume**. You can also press it early. The white opening does not replay.
 
-The current movement, dimmer cues and colors stay in place. The bank dips the brightness of the stage, dance and garage movers and the upstage, downstage and side PARs. Dark groups stay dark. The bank leaves haze and strobes alone. Track color changes are skipped during the build. If the five-minute rotation was on, it restarts from the same cue on return. A manual group adjustment takes priority and ends the build. Losing Bridge control also releases the effect. **Stop Show**, **White Only** and **Early Clean** replace the build.
+The current movement, dimmer cues and colors stay in place. The bank dips the brightness of the stage, dance and garage movers, the upstage, downstage, side and bar PARs, and both dedicated side strobes. The sides get a gentler fade without any change in flash rate. Dark groups stay dark. Haze stays unchanged. Resume checks the group levels twice after the last pulse and corrects delayed writes. Track color changes are skipped during the build. If the five-minute rotation was on, it restarts from the same cue on return. A manual group adjustment takes priority and ends the build. Losing Bridge control also releases the effect. **Stop Show**, **White Only** and **Early Clean** replace the build.
 
 ### Install the bank between shows
 
-1. Back up the Club show. This upgrade expects the Gaslight XT with the existing Disco Ball controller. Use **Stop Show** and verify that the grand master is at zero.
+1. Back up the Club show. This upgrade expects the Gaslight XT with the existing Disco Ball or 1.14.11 Build Up controller. Use **Stop Show** and verify that the grand master is at zero.
 2. Import `Install DJ Bridge Build Up.xml` from the MA plugins folder into an **unused** plugin slot. Run that installer once. It checks the fixture groups and controllers, exports backups of plugins 905 and 930, then updates only 930. It preserves the booth's 5% haze setting.
 3. Look for **Build Up ready** in the command history before saving the club show. If a check fails, read the message and keep the previous show. Do not run the earlier Disco Ball installer over this version.
 4. At soundcheck, use the updated DJ Bridge, start Club Night, wait for the opening to finish, and press **Build Up** with music playing. Verify one early return and one full build. Confirm that **Resume** brings back the same color and movement, then check **Stop Show**.
@@ -72,7 +83,7 @@ The side-strobe beat layer runs relative to its 50% brightness master: approxima
 
 ## Connection and resource behavior
 
-Only the lease owner runs the DJ receivers, Serato reader and native helper. Other bridges wait without duplicate music senders. Discovery sends a fixed request on the local private network. The MA validates the club show, booth hostname and fixed command verbs. Each computer uses request nonces. Ownership lasts 12 seconds and is renewed every four seconds. The console can keep running its rotation and dimmer waves after Bridge closes.
+Only the lease owner runs the DJ receivers, Serato reader and native helper. A paired second operator uses only the lighting controls. Other computers wait for a handoff. The shared connection uses the club XT at `10.10.1.241` with UDP feedback on port 9150. The music Mac stays on the booth LAN. A guest can use that LAN or the routed club Wi-Fi. Discovery sends a fixed request on the local private network. The MA validates the club show, booth hostname and fixed command verbs. Each computer uses request nonces. Ownership lasts 12 seconds and is renewed every four seconds. The console can keep running its rotation and dimmer waves after Bridge closes.
 
 The bundled receiver is universal Intel/Apple Silicon and uses system CoreMIDI/libpcap; Python is not required. UDP 50001 can conflict with AnyDesk. The receiver uses passive packet capture when direct listening is unavailable. Capture permission on a new Mac must be tested; the UI reports capture errors. No DJ transport or audio-routing commands are sent.
 

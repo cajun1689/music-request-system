@@ -1,6 +1,6 @@
 import * as dgram from "dgram";
 import * as os from "os";
-import { randomBytes } from "crypto";
+import { randomBytes, randomInt } from "crypto";
 import { performance } from "perf_hooks";
 import { LightingReply, LightingOperation, LIGHTING_REPLY_PORT, LIGHTING_COMMAND_PORT, lightingCommand, oscCommand, parseLightingReply, parseMAPalette, privateIPv4 } from "./lighting-protocol";
 
@@ -46,6 +46,9 @@ export interface LightingStatus {
   address: string | null; station: string | null; owner: string | null; timer: boolean; colors: boolean;
   opening: boolean; disco: "ready" | "active" | "unavailable" | null;
   buildup: BuildUpStatus;
+  guest?: boolean;
+  sharing?: "ready" | "waiting" | "active";
+  inviteCode?: string;
   deckReadout?: DeckReadout[];
   bpm: number | null; tempoSource: string | null; a9Fresh: boolean; a9USB: boolean; a9NetworkEQ: boolean; lastTrack: string | null; error: string | null;
 }
@@ -61,6 +64,7 @@ export interface LightingControllerOptions {
   onPalette?: (source: string, report: string) => void;
   onBoothBeacon?: (data: Buffer, source: string, port: number) => void;
   networkInterfaces?: () => LightingNetwork[];
+  guestInterfaces?: () => LightingNetwork[];
   legacyNeedsMigration?: () => boolean;
   label?: string;
   replyPort?: number;
@@ -101,6 +105,8 @@ export class LightingController {
   private emit(patch: Partial<LightingStatus> = {}): void {
     Object.assign(this.current, patch);
     if (this.current.state !== "ready") {
+      this.current.inviteCode = undefined;
+      this.current.sharing = undefined;
       this.current.disco = null;
       this.current.buildup = null;
       delete this.current.deckReadout;
@@ -108,6 +114,53 @@ export class LightingController {
     this.options.onStatus(this.getStatus());
   }
   private networks(): LightingNetwork[] { return (this.options.networkInterfaces ?? lightingNetworks)(); }
+  private guestNetworks(): LightingNetwork[] {
+    return this.options.guestInterfaces?.() ?? this.networks();
+  }
+  private canPlay(): boolean { return this.owned || this.current.guest === true; }
+  async shareLights(open: boolean): Promise<LightingStatus> {
+    if (!this.owned || this.current.state !== "ready" || !this.current.address || !this.network) {
+      throw new Error("The music DJ needs to connect to the MA first.");
+    }
+    const epoch = this.epoch;
+    const code = open ? randomInt(10000000,100000000).toString() : "";
+    const reply = await this.request(open ? "invite" : "unshare", this.current.address, this.network, code);
+    if (epoch !== this.epoch || !this.owned || reply.owner !== this.ownerId ||
+        reply.result !== (open ? "invited" : "unshared")) throw new Error("Check the sharing update on the booth MA.");
+    ++this.sceneRequest;
+    this.emit({ sharing: open ? "waiting" : "ready", inviteCode: code || undefined, error: null });
+    return this.getStatus();
+  }
+  async joinLights(code: string): Promise<LightingStatus> {
+    if (!/^\d{8}$/.test(code)) throw new Error("Enter the eight-digit code from the music DJ.");
+    if (this.utilityBusy || this.scenePending || this.busy ||
+        (this.current.enabled && this.current.state !== "standby")) throw new Error("Turn off Music connectors before joining.");
+    const networks = this.guestNetworks();
+    const network = networks.find(n=>/^10\.10\.1\./.test(n.address)) ?? networks.find(n=>/^192\.168\.2\./.test(n.address));
+    if (!network) throw new Error("Connect to the booth LAN or club Wi-Fi before joining.");
+    if (this.current.enabled) await this.disable();
+    const address = "10.10.1.241";
+    const epoch = ++this.epoch;
+    this.busy = true;
+    try {
+      await this.open();
+      const reply = await this.request("join", address, network, code);
+      if (epoch !== this.epoch || reply.owner !== this.ownerId || reply.result !== "shared" || reply.sharedBpm === undefined) {
+        throw new Error("Code expired or already used. Ask the music DJ for a new code.");
+      }
+      this.network = network;
+      this.emit({ guest: true, state: "ready", enabled: true, address, station: reply.station,
+        owner: reply.ownerLabel, error: null, timer: reply.timer, colors: reply.colors, opening: reply.opening,
+        bpm: reply.sharedBpm || null, tempoSource: "Music DJ", lastTrack: null });
+      this.interval = setInterval(() => void this.tick(), 2000);
+      this.interval.unref();
+    } catch (error) {
+      if (epoch === this.epoch) this.closeSocket();
+      throw error;
+    } finally { this.busy = false; }
+    await this.tick();
+    return this.getStatus();
+  }
   private async open(): Promise<void> {
     if (this.socket) return;
     const socket = (this.options.socketFactory ?? (() => dgram.createSocket("udp4")))();
@@ -156,6 +209,7 @@ export class LightingController {
     });
   }
   async find(manualAddress = ""): Promise<LightingStatus> {
+    if (this.current.guest) return this.getStatus();
     if (this.utilityBusy) throw new Error("A lighting control is still finishing");
     if (manualAddress && !privateIPv4(manualAddress)) throw new Error("Enter a private MA IPv4 address");
     if (this.current.enabled) { await this.tick(manualAddress); return this.getStatus(); }
@@ -209,7 +263,8 @@ export class LightingController {
       // An interface can disappear or change IP even while the MA still
       // responds via another route. Drop this lease before rediscovery.
       const active = this.network;
-      if (this.socket && active && !this.networks().some(n => sameNetwork(active, n))) {
+      const guest = this.current.guest === true;
+      if (this.socket && active && !(guest ? this.guestNetworks() : this.networks()).some(n => sameNetwork(active, n))) {
         throw new Error("Booth adapter changed. Reconnecting to the MA.");
       }
       if (!active || !this.current.address || manualAddress) await this.discover(manualAddress, epoch);
@@ -217,34 +272,39 @@ export class LightingController {
       // Use the start of the request, not the time the reply arrives. Never
       // extend the visual sender past a lease after a laptop sleeps.
       const sentAt = Date.now();
-      const reply = await this.request(this.owned ? "heartbeat" : "claim", this.current.address, this.network);
+      const reply = await this.request(guest ? "guest" : this.owned ? "heartbeat" : "claim", this.current.address, this.network);
       if (epoch !== this.epoch) return;
       this.emit({ timer: reply.timer, colors: reply.colors, opening: reply.opening, owner: reply.ownerLabel, error: null });
-      if (reply.owner !== this.ownerId || !["claimed", "heartbeat"].includes(reply.result)) {
-        this.owned = false; await this.stopConnectors(); this.emit({ state: "standby", a9USB: false, a9NetworkEQ: false, a9Fresh: false, tempoSource: null, bpm: null, error: reply.result === "busy" ? null : `MA: ${reply.result}` }); return;
+      if (guest) {
+        if (reply.result !== "shared" || reply.owner !== this.ownerId || reply.sharedBpm === undefined) throw new Error("Light sharing ended. Get a new code to rejoin.");
+        this.emit({ bpm: reply.sharedBpm || null });
+      } else {
+        if (reply.owner !== this.ownerId || !["claimed", "heartbeat"].includes(reply.result)) {
+          this.owned = false; await this.stopConnectors(); this.emit({ state: "standby", a9USB: false, a9NetworkEQ: false, a9Fresh: false, tempoSource: null, bpm: null, error: reply.result === "busy" ? null : `MA: ${reply.result}` }); return;
+        }
+        if (!this.owned || Date.now() >= this.visualLeaseUntil) {
+          this.visualGeneration++;
+          this.visualTrack = 0;
+          this.visualBpm = null;
+        }
+        this.visualLeaseUntil = sentAt + reply.leaseSeconds * 1000;
+        this.owned = true;
+        if (this.options.legacyNeedsMigration?.()) { this.emit({ state: "migration" }); return; }
+        if (!this.connectorRunning) {
+          // Mark before awaiting so disable can stop an in-flight startup too.
+          this.connectorRunning = true;
+          await this.options.connectors.start(this.network);
+          if (epoch !== this.epoch) { await this.stopConnectors(); return; }
+        }
+        if (this.current.opening && this.openingTrack === null) this.openingTrack = this.options.connectors.currentTrackKey?.() ?? null;
+        this.emit({ state: "ready" });
       }
-      if (!this.owned || Date.now() >= this.visualLeaseUntil) {
-        this.visualGeneration++;
-        this.visualTrack = 0;
-        this.visualBpm = null;
-      }
-      this.visualLeaseUntil = sentAt + reply.leaseSeconds * 1000;
-      this.owned = true;
-      if (this.options.legacyNeedsMigration?.()) { this.emit({ state: "migration" }); return; }
-      if (!this.connectorRunning) {
-        // Mark before awaiting so disable can stop an in-flight startup too.
-        this.connectorRunning = true;
-        await this.options.connectors.start(this.network);
-        if (epoch !== this.epoch) { await this.stopConnectors(); return; }
-      }
-      if (this.current.opening && this.openingTrack === null) this.openingTrack = this.options.connectors.currentTrackKey?.() ?? null;
-      this.emit({ state: "ready" });
       // Keep the v1 heartbeat compatible. This optional read must never hold up
       // lease renewal, interfere with an operator request, or start playback.
       if (!this.scenePending && !this.utilityBusy) {
         const scene = this.sceneRequest, network = this.network, address = this.current.address;
         const current = (status: LightingReply) => this.epoch === epoch && scene === this.sceneRequest &&
-          this.network === network && this.current.address === address && this.owned &&
+          this.network === network && this.current.address === address && this.canPlay() &&
           this.current.state === "ready" && status.owner === this.ownerId;
         void this.request("hello", address, network, "disco").then(async status => {
           if (!current(status)) return;
@@ -254,10 +314,23 @@ export class LightingController {
           if (!current(bank)) return;
           const buildup = buildUpStatus(bank.result);
           if (buildup !== this.current.buildup) this.emit({ buildup });
+          if (!guest) {
+            const sharing = await this.request("hello", address, network, "sharing");
+            if (!current(sharing)) return;
+            const state = sharing.result === "sharing_active" ? "active" : sharing.result === "sharing_open" ? "waiting" :
+              sharing.result === "sharing_ready" ? "ready" : undefined;
+            if (state !== this.current.sharing) this.emit({ sharing: state,
+              inviteCode: state === "waiting" ? this.current.inviteCode : undefined });
+          }
         }).catch(() => {}); // Refresh on the next successful heartbeat.
       }
     } catch (error) {
       if (epoch === this.epoch) {
+        if (this.current.guest) {
+          await this.disable();
+          this.emit({ error: (error as Error).message });
+          return;
+        }
         this.owned = false; await this.stopConnectors(); this.network = null;
         this.emit({ state: "searching", error: String((error as Error).message), bpm: null, tempoSource: null, a9Fresh: false, a9USB: false, a9NetworkEQ: false });
       }
@@ -279,7 +352,7 @@ export class LightingController {
     try {
       if (!wasEnabled) { await this.enable(); epoch = this.epoch; }
       assertCurrent();
-      if (!this.owned || this.current.state !== "ready" || !this.network || !this.current.address) {
+      if (!this.canPlay() || this.current.state !== "ready" || !this.network || !this.current.address) {
         throw new Error("Connect lighting and acquire control before starting the scene");
       }
       const { address } = this.current;
@@ -292,7 +365,7 @@ export class LightingController {
       } else if (scene === "disco") {
         const probe = await this.request("hello", address, network, "disco");
         assertCurrent();
-        if (!this.owned || this.network !== network || this.current.address !== address || probe.owner !== this.ownerId) {
+        if (!this.canPlay() || this.network !== network || this.current.address !== address || probe.owner !== this.ownerId) {
           throw new Error("Reconnect to the booth and acquire lighting control first.");
         }
         if (probe.result === "disco_active") {
@@ -307,10 +380,11 @@ export class LightingController {
         if (probe.result !== "early_clean_ready") throw new Error("Install the Early Clean scene and DJ Bridge update on the booth MA first.");
       }
       const openingTrack = scene === "start" ? this.options.connectors.currentTrackKey?.() ?? null : null;
-      const reply = await this.request(scene, address, network);
+      const discoReturn = scene === "start" && this.current.disco === "active" && (this.current.sharing || this.current.guest);
+      const reply = discoReturn ? await this.request("resume", address, network, "disco") : await this.request(scene, address, network);
       assertCurrent();
       if (bankAction) {
-        if (!this.owned || reply.owner !== this.ownerId || this.network !== network || this.current.address !== address) {
+        if (!this.canPlay() || reply.owner !== this.ownerId || this.network !== network || this.current.address !== address) {
           throw new Error("Lighting control changed. Check the booth before retrying.");
         }
         const buildup = buildUpStatus(reply.result);
@@ -330,7 +404,7 @@ export class LightingController {
         if (reply.result === "disco_idle") throw new Error("Start Club Night and wait for movement before using Disco Ball.");
         if (reply.result === "busy_start") throw new Error("Wait for the opening to finish before using Disco Ball.");
         if (reply.result === "disco_unavailable") throw new Error("Check the Disco Ball position on the booth MA.");
-        if (reply.result !== "disco_active" || !this.owned || reply.owner !== this.ownerId || this.network !== network || this.current.address !== address) {
+        if (reply.result !== "disco_active" || !this.canPlay() || reply.owner !== this.ownerId || this.network !== network || this.current.address !== address) {
           throw new Error("The booth could not confirm Disco Ball. Check the MA before trying again.");
         }
       } else if (scene === "start" ? !["started", "resumed"].includes(reply.result) : reply.result !== "early_clean") {
@@ -350,6 +424,7 @@ export class LightingController {
     }
   }
   async control(action: "stop" | "white" | "fog"): Promise<LightingStatus> {
+    if (action === "fog" && this.current.guest) throw new Error("Fog Burst stays with the music DJ.");
     if (action !== "stop" && action !== "white" && action !== "fog") throw new Error("Unknown lighting control");
     if (this.utilityBusy) throw new Error("A lighting control is still finishing");
     if (action === "stop" || action === "white") ++this.sceneRequest;
@@ -366,7 +441,7 @@ export class LightingController {
         const claim = await this.request("claim", this.current.address!, this.network!);
         if (claim.owner !== this.ownerId || claim.result !== "claimed") throw new Error("Another DJ controls the lights. Use the booth buttons or wait for handoff.");
         claimed = true;
-      } else if (!this.owned) throw new Error("Acquire lighting control first, or use the booth buttons");
+      } else if (!this.canPlay()) throw new Error("Acquire lighting control first, or use the booth buttons");
       if (epoch !== this.epoch || !this.network || !this.current.address) throw new Error("Lighting connection changed");
       if (action === "fog") {
         const probe = await this.request("hello", this.current.address, this.network, "fog");
@@ -393,7 +468,7 @@ export class LightingController {
     return this.getStatus();
   }
   async finishOpening(): Promise<LightingStatus> {
-    if (!this.owned || !this.current.enabled || !this.network || !this.current.address) throw new Error("Connect lighting first");
+    if (!this.canPlay() || !this.current.enabled || !this.network || !this.current.address) throw new Error("Connect lighting first");
     const epoch = this.epoch;
     const reply = await this.request("normal", this.current.address, this.network);
     if (epoch !== this.epoch) throw new Error("Lighting was disabled");
@@ -444,9 +519,10 @@ export class LightingController {
   }
   async disable(): Promise<LightingStatus> {
     ++this.epoch; if (this.interval) clearInterval(this.interval); this.interval = null;
-    const release = this.owned && this.network && this.current.address
-      ? this.request("release", this.current.address, this.network).catch(() => null) : Promise.resolve(null);
-    this.owned = false; this.emit({ enabled: false, state: "off", bpm: null, tempoSource: null, a9Fresh: false, a9USB: false, a9NetworkEQ: false, error: null });
+    const release = this.canPlay() && this.network && this.current.address
+      ? this.request(this.current.guest ? "leave" : "release", this.current.address, this.network).catch(() => null) : Promise.resolve(null);
+    this.owned = false; this.emit({ enabled: false, guest: false, sharing: undefined, inviteCode: undefined,
+      state: "off", bpm: null, tempoSource: null, a9Fresh: false, a9USB: false, a9NetworkEQ: false, error: null });
     await this.stopConnectors(); await release; this.network = null; this.closeSocket(); return this.getStatus();
   }
   canChangeAdapter(): boolean { return !this.current.enabled && !this.utilityBusy && !this.socket; }

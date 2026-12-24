@@ -920,6 +920,7 @@ function initializeLighting(): void {
     legacySerato: () => readLastPlayedSeratoTrack(getConfig().musicLibraryPath || undefined),
   });
   lighting = new LightingController({ connectors,
+    guestInterfaces: lightingNetworks,
     networkInterfaces: () => boothNetworks(lightingNetworks(), getBoothAdapter()),
     onBoothBeacon: (data, source, port) => visuals.onBoothBeacon(data, source, port),
     onPalette: (source, report) => visuals.onPalette(source, report),
@@ -1537,6 +1538,16 @@ ipcMain.handle("booth-adapter-save", (event, value: unknown) => {
   return adapterChoices(networks, value);
 });
 ipcMain.handle("lighting-status", () => lighting ? { ...lighting.getStatus(), visualsSource: lighting.getVisualLease()?.network.address } : null);
+ipcMain.handle("lighting-share", (event, open: unknown) => {
+  if (isQuitting || event.sender !== mainWindow?.webContents || !lighting || typeof open !== "boolean") throw new Error("Sharing unavailable");
+  return lighting.shareLights(open);
+});
+ipcMain.handle("lighting-join", async (event, code: unknown) => {
+  if (isQuitting || event.sender !== mainWindow?.webContents || !lighting || typeof code !== "string") throw new Error("Sharing unavailable");
+  const state = await lighting.joinLights(code);
+  setConfig({ lightingEnabled: false });
+  return state;
+});
 ipcMain.handle("lighting-enable", async (_event, enabled: unknown) => {
   if (typeof enabled !== "boolean" || !lighting) throw new Error("Invalid lighting setting");
   if (enabled) eqCheck?.stop();
@@ -1550,7 +1561,7 @@ ipcMain.handle("lighting-find", async (_event, address: unknown) => {
 ipcMain.handle("lighting-start", async () => {
   if (!lighting) throw new Error("Lighting is unavailable");
   eqCheck?.stop();
-  const state = await lighting.startClub(); setConfig({ lightingEnabled: true }); return state;
+  const state = await lighting.startClub(); setConfig({ lightingEnabled: !state.guest }); return state;
 });
 ipcMain.handle("lighting-disco", event => {
   if (isQuitting || !lighting || event.sender !== mainWindow?.webContents) throw new Error("Lighting is unavailable");
@@ -1566,7 +1577,7 @@ ipcMain.handle("lighting-early-clean", async () => {
   if (!lighting) throw new Error("Lighting is unavailable");
   eqCheck?.stop();
   const state = await lighting.startClub("early_clean");
-  setConfig({ lightingEnabled: true });
+  setConfig({ lightingEnabled: !state.guest });
   return state;
 });
 ipcMain.handle("lighting-stop", () => {

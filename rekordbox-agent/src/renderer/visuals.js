@@ -89,7 +89,7 @@
   }
   function lighting(status) {
     connected = !status || status.enabled !== false;
-    ready = !!(status && status.enabled && status.state === 'ready');
+    ready = !!(status && status.enabled && !status.guest && status.state === 'ready');
     mixerInput = ready && (status.a9NetworkEQ === true || status.a9USB !== false);
     sourceIP = status && status.visualsSource;
     render();

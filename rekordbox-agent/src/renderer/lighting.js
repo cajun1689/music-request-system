@@ -43,10 +43,27 @@
   function update(s) {
     if (!s) return;
     state = s;
-    el('lighting-enabled').checked = s.enabled;
+    el('lighting-enabled').checked = s.enabled && !s.guest;
+    const host = s.state === 'ready' && !s.guest && s.enabled;
+    const joining = !s.enabled || s.state === 'standby';
+    const sharing = s.sharing === 'active' || s.sharing === 'waiting';
+    el('lighting-share-row').style.display = host || joining || s.guest ? 'flex' : 'none';
+    el('lighting-share').style.display = host ? '' : 'none';
+    el('lighting-share').disabled = pending || !s.sharing;
+    el('lighting-share').textContent = sharing ? 'End Sharing' : 'Share Lights';
+    el('lighting-invite').textContent = host && s.sharing === 'waiting' ? s.inviteCode || '' : '';
+    el('lighting-code').style.display = joining ? '' : 'none';
+    el('lighting-join').style.display = joining || s.guest ? '' : 'none';
+    el('lighting-join').textContent = s.guest ? 'Leave Lights' : 'Join Lights';
+    el('lighting-join').disabled = pending;
+    el('lighting-share-detail').textContent = s.guest ? 'Shared controls · Music and fog stay with the DJ.'
+      : joining ? 'Second operator? Enter the code from Share Lights on the music DJ’s Mac.'
+      : !host ? '' : s.sharing === 'active' ? 'Two operators connected · This Mac supplies the music.'
+      : s.sharing === 'waiting' ? 'One use within 90 seconds. Enter this code on the second Mac.'
+      : s.sharing ? 'Invite one other operator to run lights with you.' : 'Waiting for booth sharing support.';
     adapter.disabled = pending || loadingAdapters || s.enabled;
     const names = { off: 'Off', searching: 'Finding MA', standby: 'Other DJ controls', ready: 'Connected', migration: 'Setup needed', error: 'Needs attention' };
-    el('lighting-state').textContent = names[s.state] || s.state;
+    el('lighting-state').textContent = s.guest ? 'Shared lights' : names[s.state] || s.state;
     el('lighting-state').className = 'status-badge ' + (s.state === 'ready' ? 'connected' : 'idle');
     const lines = [];
     const discoActive = s.state === 'ready' && s.disco === 'active';
@@ -70,7 +87,7 @@
     if (discoStatus.textContent !== discoMessage) discoStatus.textContent = discoMessage;
     if (!s.enabled) lines.push('Off. No lighting connectors running.');
     if (s.address) lines.push('MA: ' + s.address);
-    if (s.state === 'standby') lines.push('Controlled by ' + (s.owner || 'another DJ') + '. Waiting for handoff.');
+    if (s.state === 'standby') lines.push('Music from ' + (s.owner || 'another DJ') + '. Join with a code or wait for handoff.');
     if (s.state === 'migration') lines.push('Standalone helpers found. Use Bridge connectors after the booth setup is verified; backups are kept.');
     if (s.state === 'ready') {
       lines.push(s.bpm ? s.bpm.toFixed(1) + ' BPM · ' + s.tempoSource : 'Waiting for fresh A9 / CDJ tempo');
@@ -96,10 +113,10 @@
     el('lighting-disco').className = discoActive ? 'btn secondary active' : 'btn secondary';
     el('lighting-early-clean').disabled = el('lighting-start').disabled;
     el('lighting-stop').disabled = s.enabled && s.state === 'standby';
-    el('lighting-fog').disabled = pending || (s.enabled && !['ready', 'migration'].includes(s.state));
+    el('lighting-fog').disabled = pending || !!s.guest || (s.enabled && !['ready', 'migration'].includes(s.state));
     el('lighting-white').disabled = pending || (s.enabled && !['ready', 'migration'].includes(s.state));
-    el('lighting-enabled').disabled = pending;
-    el('lighting-find').disabled = pending;
+    el('lighting-enabled').disabled = pending || !!s.guest;
+    el('lighting-find').disabled = pending || !!s.guest;
     el('lighting-migrate').disabled = pending;
     el('lighting-normal').disabled = pending;
     el('lighting-normal').style.display = s.opening && s.state === 'ready' ? 'inline-flex' : 'none';
@@ -132,6 +149,13 @@
   }
   bridge.onLightingStatus(update);
   bridge.getLightingStatus().then(update);
+  el('lighting-share').addEventListener('click', () => action(() => bridge.shareLights(state.sharing === 'ready')));
+  el('lighting-join').addEventListener('click', () => action(async () => {
+    if (state.guest) return bridge.setLightingEnabled(false);
+    const code = el('lighting-code').value.trim();
+    el('lighting-code').value = '';
+    return bridge.joinLights(code);
+  }));
   el('lighting-enabled').addEventListener('change', function () { const enabled = this.checked; action(() => bridge.setLightingEnabled(enabled)); });
   el('lighting-find').addEventListener('click', () => action(() => bridge.findLighting(el('lighting-address').value)));
   el('lighting-start').addEventListener('click', () => action(() =>

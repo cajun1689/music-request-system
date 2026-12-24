@@ -73,13 +73,16 @@ export interface LightingReply {
   timer: boolean;
   colors: boolean;
   opening: boolean;
+  sharedBpm?: number;
 }
 
 export function parseLightingReply(packet: Buffer): LightingReply | null {
   const value = decodeOSCString(packet, "/djbridge/status");
   if (!value) return null;
   const fields = value.split("|");
-  if (fields.length !== 13 || fields[0] !== LIGHTING_PROTOCOL || !ID.test(fields[1])) return null;
+  if ((fields.length !== 13 && fields.length !== 14) || fields[0] !== LIGHTING_PROTOCOL || !ID.test(fields[1])) return null;
+  if (fields.length === 14 && (!/^\d{1,3}\.\d{3}$/.test(fields[13]) ||
+      (Number(fields[13]) !== 0 && (Number(fields[13]) < 30 || Number(fields[13]) > 225)))) return null;
   if (!/^[a-z_]{1,32}$/.test(fields[2]) || fields[3] !== LIGHTING_PROFILE) return null;
   if (fields[4] !== "Gaslight_Club_Live" || fields[5] !== "CWXT-E9A9VF8LTU") return null;
   if (fields[6] !== "-" && !ID.test(fields[6])) return null;
@@ -89,10 +92,11 @@ export function parseLightingReply(packet: Buffer): LightingReply | null {
   if (!/^[01]$/.test(fields[10]) || !/^[01]$/.test(fields[11]) || !/^[01]$/.test(fields[12])) return null;
   return { nonce: fields[1], result: fields[2], profile: fields[3], show: fields[4], station: fields[5],
     owner: fields[6] === "-" ? "" : fields[6], ownerLabel: fields[7], leaseSeconds: seconds,
-    timer: fields[10] === "1", colors: fields[11] === "1", opening: fields[12] === "1" };
+    timer: fields[10] === "1", colors: fields[11] === "1", opening: fields[12] === "1",
+    ...(fields.length === 14 ? { sharedBpm: Number(fields[13]) } : {}) };
 }
 
-const LIGHTING_OPERATIONS = ["hello", "claim", "heartbeat", "release", "start", "stop", "white", "fog", "early_clean", "disco", "buildup", "resume", "normal", "tempo", "track"] as const;
+const LIGHTING_OPERATIONS = ["hello", "claim", "heartbeat", "release", "start", "stop", "white", "fog", "early_clean", "disco", "buildup", "resume", "normal", "tempo", "track", "invite", "unshare", "join", "guest", "leave"] as const;
 export type LightingOperation = typeof LIGHTING_OPERATIONS[number];
 export function lightingCommand(operation: LightingOperation, owner: string, nonce: string,
   replyAddress: string, label: string, payload = ""): string {
@@ -100,7 +104,11 @@ export function lightingCommand(operation: LightingOperation, owner: string, non
   if (!LIGHTING_OPERATIONS.includes(operation)) throw new Error("Unknown lighting action");
   if (operation === "tempo" && (!/^\d{2,3}(\.\d{1,3})?$/.test(payload) || Number(payload) < 30 || Number(payload) > 225)) throw new Error("Tempo must be 30–225 BPM");
   if (operation === "track" && !["cdj", "serato"].includes(payload)) throw new Error("Invalid track source");
-  if (operation !== "tempo" && operation !== "track" && payload && !(operation === "hello" && ["fog", "early_clean", "disco", "buildup"].includes(payload))) throw new Error("Unexpected lighting payload");
+  if (operation === "invite" || operation === "join") {
+    if (!/^\d{8}$/.test(payload)) throw new Error("Enter the eight-digit code from the music DJ.");
+  } else if (operation !== "tempo" && operation !== "track" && payload &&
+      !(operation === "resume" && payload === "disco") &&
+      !(operation === "hello" && ["fog", "early_clean", "disco", "buildup", "sharing"].includes(payload))) throw new Error("Unexpected lighting payload");
   const safeLabel = label.replace(/[^\w .-]/g, "").trim().slice(0, 64) || "DJ Bridge";
   return `Plugin ${LIGHTING_PLUGIN} '${[operation, owner, nonce, replyAddress, safeLabel, payload || "-"].join("|")}'`;
 }

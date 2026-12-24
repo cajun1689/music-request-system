@@ -3,6 +3,7 @@ local previous=[====[@previous@]====]
 local venue=[====[@venue@]====]
 local rotation=[====[@rotation@]====]
 local swells=[====[@swells@]====]
+local firstBank=[====[@firstBank@]====]
 local function o(path)return assert(ObjectList(path)[1],path)end
 local function checkBooth()
  local station=Root().ManetSocket
@@ -12,8 +13,8 @@ local function checkBooth()
   assert(not o('Sequence '..id):HasActivePlayback(),'Playback active '..id)
  end
  assert(o('Plugin 930').Name=='DJ BRIDGE CLUB' and o('Master 3.4').Name=='A9 Club BPM','Check the club controllers')
- local names={'Stage Movers','Dance Movers','Garage Movers','Up Stage PARs','Down Stage PARs','Side PARs'}
- local members={'8,13,14,29,42,43,44,45','9,10,11,12,15,16,28,30,31,32,33,34','39,40,41','0,1,2,3,4,5,6,7','21,22,23,24,25,26,35,36','17,18,19,20'}
+ local names={'Stage Movers','Dance Movers','Garage Movers','Up Stage PARs','Down Stage PARs','Side PARs','Bar PARs','Dedicated Strobes'}
+ local members={'8,13,14,29,42,43,44,45','9,10,11,12,15,16,28,30,31,32,33,34','39,40,41','0,1,2,3,4,5,6,7','21,22,23,24,25,26,35,36','17,18,19,20','46,47,48,49,50,51,52,53,54,55,56','37,38'}
  for i,name in ipairs(names)do
   local g=o('Group '..i)
   assert(g.Name==name and g:Get('MODE')=='Scaling','Check group '..name)
@@ -57,17 +58,17 @@ return function()
   local old=backup(930,'Before')
   local component=o('Plugin 930'):Ptr(1)
   if old==venue then assert(not component.SyntaxError,'Check controller syntax');return end
-  assert(old==previous,'Check the installed Disco Ball controller before upgrading')
+  assert(old==previous or old==firstBank,'Check the installed DJ Bridge controller before upgrading')
   assert(load(venue,'DJ Bridge Build Up'))
   checkBooth()
-  changed=true
+  changed=old
   component.FileContent=venue
   assert(backup(930,'After')==venue and not component.SyntaxError,'Controller verification failed')
  end)
  if not ok then
   if changed then
-   o('Plugin 930'):Ptr(1).FileContent=previous
-   assert(backup(930,'Restored')==previous,'Use the controller backup before starting')
+   o('Plugin 930'):Ptr(1).FileContent=changed
+   assert(backup(930,'Restored')==changed,'Use the controller backup before starting')
   end
   Printf('Build Up installation stopped. '..tostring(err))
   return

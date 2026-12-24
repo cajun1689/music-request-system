@@ -32,6 +32,7 @@ if (sources.length !== 4) throw new Error('Check the venue Disco Ball installer'
 const [, previous, rotation, swells] = sources;
 const venue = bridge.replace('local CLUB_HAZE_PERCENT=7', 'local CLUB_HAZE_PERCENT=5');
 if (!venue.includes('local CLUB_HAZE_PERCENT=5')) throw new Error('Check booth haze setting');
-const inputs = { previous, venue, rotation, swells };
-const bank = read('BuildUpInstall.lua').replace(/@(previous|venue|rotation|swells)@/g, (_, key) => inputs[key]);
+const firstBank = read('upgrade/BuildUp-1.14.11.lua');
+const inputs = { previous, venue, rotation, swells, firstBank };
+const bank = read('BuildUpInstall.lua').replace(/@(previous|venue|rotation|swells|firstBank)@/g, (_, key) => inputs[key]);
 writePlugin('Install DJ Bridge Build Up', 'Install Build Up', bank);

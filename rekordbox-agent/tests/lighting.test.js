@@ -213,6 +213,53 @@ test('Stop during the Early Clean compatibility check prevents the pending scene
  assert.deepEqual(sent,['hello','stop']);
 });
 
+test('pairing and guest tempo validation',()=>{
+ const id='a'.repeat(32),nonce='b'.repeat(32);
+ for(const op of ['invite','join']){
+  for(const bad of ['123','123456789','1234567x',"12345678'"])assert.throws(()=>lightingCommand(op,id,nonce,'192.168.2.130','DJ',bad));
+  assert.match(lightingCommand(op,id,nonce,'192.168.2.130','DJ','12345678'),/12345678'$/);
+ }
+ const reply=tempo=>parseLightingReply(Buffer.concat([oscString('/djbridge/status'),oscString(',s'),
+  oscString(['djbridge1',nonce,'shared','gaslight-club-v1','Gaslight_Club_Live','CWXT-E9A9VF8LTU',id,'DJ',11,1,1,1,0,tempo].join('|'))]));
+ assert.equal(reply('121.500').sharedBpm,121.5);
+ assert.equal(reply('0.000').sharedBpm,0);
+ for(const t of ['225.001','10.000','1e2','120.0|5'])assert.equal(reply(t),null);
+});
+test('Wi-Fi operator controls lighting without starting music, visuals or fog',async t=>{
+ const network={name:'wifi',address:'192.168.2.130',broadcast:'192.168.2.255',netmask:'255.255.255.0',mac:'01:02:03:04:05:06'};
+ const c=new LightingController({networkInterfaces:()=>[],guestInterfaces:()=>[network],onStatus:()=>{},
+  connectors:{start:async()=>assert.fail('duplicate receiver'),stop:async()=>assert.fail('no receiver to close')}});
+ c.open=async()=>{};
+ const sent=[];
+ const results={join:'shared',guest:'shared',leave:'left',resume:'resumed',buildup:'build_mirror',stop:'stopped',white:'white',disco:'disco_active',start:'started',early_clean:'early_clean'};
+ c.request=async(op,address,adapter,payload)=>{
+  assert.equal(address,'10.10.1.241');assert.equal(adapter,network);sent.push(op);
+  return {result:op==='hello'?({buildup:'build_ready',early_clean:'early_clean_ready',disco:'disco_ready'})[payload]:results[op],
+   owner:c.ownerId,sharedBpm:127,ownerLabel:'Booth',opening:false,colors:true,timer:true,leaseSeconds:10};
+ };
+ t.after(()=>c.disable());
+ await c.joinLights('84321567');await new Promise(setImmediate);
+ assert.equal(c.getStatus().guest,true);assert.equal(c.getStatus().bpm,127);assert.equal(c.getStatus().buildup,'ready');
+ assert.equal(c.getVisualLease(),null);c.track('cdj','never');c.tempo(98);
+ await assert.rejects(c.control('fog'),/music DJ/);
+ await assert.rejects(c.shareLights(true),/music DJ/);
+ await c.startClub('buildup');assert.equal(c.getStatus().buildup,'mirror');
+ await c.startClub('resume');await c.startClub('disco');await c.startClub();assert.equal(sent.at(-1),'resume');
+ await c.control('white');await c.startClub('early_clean');await c.control('stop');await c.startClub();
+ results.guest='no_share';await c.tick();
+ assert.equal(c.getStatus().state,'off');assert.equal(c.interval,null);
+ assert.equal(sent.some(op=>['track','tempo','claim','fog','release'].includes(op)),false);
+});
+test('music DJ creates and cancels an invitation and the code disappears after joining',async()=>{
+ const {c,results,sent}=discoBooth();
+ results.invite='invited';results.unshare='unshared';
+ const pending=await c.shareLights(true);
+ assert.match(pending.inviteCode,/^\d{8}$/);
+ assert.deepEqual(sent.at(-1),['invite',pending.inviteCode]);
+ results.hello='sharing_active';await c.tick();await new Promise(setImmediate);
+ assert.equal(c.getStatus().sharing,'active');assert.equal(c.getStatus().inviteCode,undefined);
+ assert.equal((await c.shareLights(false)).sharing,'ready');
+});
 function discoBooth() {
  const c = new LightingController({connectors:{start:async()=>{},stop:async()=>{},currentTrackKey:()=> 'track-1'},onStatus:()=>{}});
  c.current = {...c.getStatus(),enabled:true,state:'ready',address:'10.10.1.241',disco:'ready'};
@@ -270,7 +317,7 @@ test('An owned heartbeat recovers Disco Ball status and late reports never overr
  const {c,sent,results}=discoBooth();
  c.current.disco=null; results.hello='disco_active'; await c.tick(); await Promise.resolve();
  assert.equal(c.getStatus().disco,'active');
- assert.deepEqual(sent,[['heartbeat',undefined],['hello','disco'],['hello','buildup']]);
+ assert.deepEqual(sent,[['heartbeat',undefined],['hello','disco'],['hello','buildup'],['hello','sharing']]);
  const send=c.request; let resolve;
  c.request=(op,...args)=>op==='hello'?new Promise(r=>{resolve=r;}):send(op,...args);
  await c.tick(); await c.control('stop');

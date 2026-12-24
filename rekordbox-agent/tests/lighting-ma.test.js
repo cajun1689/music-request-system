@@ -30,6 +30,7 @@ function Cmd(s)
   return 'OK'
  end
  commands[#commands+1]=s
+ local g,level=s:match('^FaderMaster Group (%d+) At ([%d.]+)$');if g then object('Group '..g).master=tonumber(level)end
  local id,v=s:match('^FaderMaster Sequence (%d+) At ([%d.]+)$');if id then object('Sequence '..id).master=tonumber(v)end
  v=s:match('^FaderMaster Master 2.1 At ([%d.]+)$');if v then object('Master 2.1').master=tonumber(v)end
  id,v=s:match('^FaderTemp Sequence (%d+) At ([%d.]+)$');if id then object('Sequence '..id).temp=tonumber(v)end
@@ -471,13 +472,13 @@ for(const [action,result] of [['stop','stopped'],['white','white'],['early_clean
  `));
 
 const buildRig=discoRig+`
- local zoneNames={'Stage Movers','Dance Movers','Garage Movers','Up Stage PARs','Down Stage PARs','Side PARs'}
+ local zoneNames={'Stage Movers','Dance Movers','Garage Movers','Up Stage PARs','Down Stage PARs','Side PARs','Bar PARs','Dedicated Strobes'}
  local zones={}
  local speed=object('Master 3.4')
  speed.Name='A9 Club BPM'
  speed.bpm=120
  function speed:GetFaderText()return self.bpm..' *B' end
- local base={84,100,75,93,0,45}
+ local base={84,100,75,93,0,45,66,72}
  for id,name in ipairs(zoneNames)do
   local g=object('Group '..id)
   g.Name=name
@@ -509,6 +510,90 @@ const buildRig=discoRig+`
  end
  tempo(120)
 `;
+test('all eight groups pulse, including the bar and dedicated sides, without raising a dark group',()=>run(buildRig+`
+ for _,name in ipairs({'runway','mirror','cascade'})do
+  tempo(120);local key=({runway='2',mirror='4',cascade='6'})[name]
+  expect('buildup',key,'build_'..name)
+  local seen={}
+  for k=1,50 do
+   advance(now+.05)
+   for i,g in ipairs(zones)do
+    if g.master<base[i]-.5 then seen[i]=true end
+    assert(g.master<=base[i])
+    if i==8 then assert(g.master>=base[i]*.73)end
+   end
+  end
+  for i=1,8 do assert(seen[i] or base[i]==0,name..' missed '..i)end
+  expect('resume',tostring(tonumber(key)+1),'resumed');restored();checkLook()
+ end
+`))
+test('Resume repairs a lost write and late Mirror frame without undoing an operator adjustment',()=>run(buildRig+`
+ expect('buildup','2','build_runway');expect('resume','3','resumed')
+ tempo(120);expect('buildup','4','build_mirror')
+ advance(now+.38)
+ local old=zones[2].master;assert(old<base[2]-.5)
+ zones[4].SetFader=function()end
+ request('resume',owner,string.rep('5',32))
+ zones[2].master=old
+ zones[6].master=20;base[6]=20
+ advance(now+.5);restored();checkLook()
+`))
+const guestRig=buildRig+`
+ local address='192.168.2.130'
+ local response=''
+ local dest=object('OSC 2').DestinationIP
+ function require(lib)
+  assert(lib=='socket')
+  return {udp=function()return {settimeout=function()end,close=function()end,
+   sendto=function(_,packet,ip,port)
+    assert(port==9150 and ip==address)
+    assert(packet:sub(1,16)=='/djbridge/status' and not packet:find(owner,1,true))
+    response=packet
+   end}end}
+ end
+ local function peer(op,key,want,payload,id)
+  response=''
+  bridge(nil,op..'|'..(id or other)..'|'..string.rep(key,32)..'|'..address..'|Second DJ|'..(payload or '-'))
+  advance(now+.5)
+  assert(response:find('|'..want..'|',1,true),op..' '..response)
+  assert(object('OSC 2').DestinationIP==dest)
+ end
+`;
+test('two operators share the same look, one clock, and separate feedback, with no guest fog',()=>run(guestRig+`
+ expect('invite','2','invited',owner,'12345678')
+ peer('join','3','no_share','99999999')
+ peer('join','4','shared','12345678')
+ assert(response:find('|120.000',1,true))
+ peer('join','5','no_share','12345678',string.rep('f',32))
+ peer('tempo','6','not_owner','142')
+ peer('track','7','not_owner','cdj')
+ peer('fog','8','not_owner')
+ expect('hello','9','sharing_active',owner,'sharing')
+ tempo(124)
+ peer('buildup','0','build_runway')
+ expect('resume','b','resumed');restored()
+ expect('buildup','c','build_mirror')
+ peer('resume','d','resumed');restored()
+ peer('leave','e','left')
+ expect('heartbeat','f','heartbeat')
+ checkLook()
+`))
+test('guest access ends on revoke, expiry, or primary release and cannot claim music from Wi-Fi',()=>run(guestRig+`
+ expect('invite','2','invited',owner,'12345678')
+ peer('join','3','shared','12345678')
+ expect('unshare','4','unshared')
+ peer('guest','5','no_share')
+ expect('invite','6','invited',owner,'88887777')
+ peer('join','7','shared','88887777')
+ advance(now+6);expect('heartbeat','8','heartbeat');advance(now+6)
+ peer('guest','9','no_share')
+ expect('invite','a','invited',owner,'11223344')
+ peer('join','b','shared','11223344')
+ expect('release','c','released')
+ peer('guest','d','no_share')
+ response='';bridge(nil,'claim|'..other..'|'..string.rep('e',32)..'|'..address..'|Guest|-')
+ assert(response=='')
+`))
 test('three build banks follow live tempo, hold at peak and resume the exact look and timer',()=>run(buildRig+`
  expect('hello','2','build_ready',owner,'buildup')
  expect('buildup','3','not_owner',other)
