@@ -5,6 +5,7 @@
  for(let n=13;n<=20;n++)effects['ink'+n]="color";
  const names={thin:"Strip back",rise:"Build",impact:"Drop"};
  const fromMode={BUILD:"rise",DROP:"impact",BREAKDOWN:"thin"};
+ const nextLook=n=>n===24?13:n+1;
  const read=(info)=>{
   const [look,mode,motion,dimmer,color,bar,black,burst,bpm]=info.split(",");
   return {look:+look,mode:fromMode[mode]||"",auto:mode==="CYCLE",tracks:mode==="TRACKS",bpm:+bpm,
@@ -19,7 +20,7 @@
   function schedule(){
    clearTimeout(cycle);
    if(state.auto&&!state.mode)cycle=setTimeout(()=>{
-    state.look=state.look%12+1;state.motion=state.dimmer="";schedule();render();
+    state.look=nextLook(state.look);state.motion=state.dimmer="";schedule();render();
    },32*60000/state.bpm);
   }
   function back(){
@@ -36,17 +37,22 @@
    },16*60000/state.bpm);
   }
   function apply(op){
+   if(op==="peak"||op==="downshift"){
+    clearSection();
+    state={...initial(),bpm:state.bpm,fx:state.fx,auto:state.auto,tracks:!state.auto,look:op==="peak"?13:1};
+    schedule();return true;
+   }
    if(op==="resume"){back();return true;}
    if(op==="base"){back();state={...initial(),look:state.look};clearSection();return true;}
-   if(op.startsWith("look")){
-    clearSection();Object.assign(state,{mode:"",look:+op.slice(4),motion:"",dimmer:"",auto:false});return true;
+   if(op.startsWith("look")||op.startsWith("high")){
+    clearSection();Object.assign(state,{mode:"",tracks:false,look:+op.slice(4)+(op.startsWith("high")?12:0),motion:"",dimmer:"",auto:false});return true;
    }
    if(names[op]){section(op);return true;}
    if(state.mode)return false;
    if(op==="next"){
-    clearSection();state.look=state.look%12+1;state.motion=state.dimmer="";state.auto=false;
+    clearSection();state.look=nextLook(state.look);state.motion=state.dimmer="";state.auto=false;state.tracks=false;
    }
-   if(op==="auto"){state.auto=!state.auto;if(!state.look)state.look=1;schedule();}
+   if(op==="auto"){state.auto=!state.auto;state.tracks=false;if(!state.look)state.look=1;schedule();}
    const key=effects[op];
    if(key){
     state[key]=state[key]===op?"":op;
@@ -58,7 +64,7 @@
    return true;
   }
   return {reset(){clearSection();state=initial();}, get:()=>state, apply,
-   active(op){return op==="look"+state.look||op===state.mode||op===state.fx||
+   active(op){return op==="look"+(state.look>12?state.look-12:state.look)||op===state.mode||op===state.fx||
     (op==="auto"&&state.auto)||(effects[op]&&state[effects[op]]===op);},
    sync(info){clearSection();state=read(info);},setFx(fx){state.fx=fx;}};
  }

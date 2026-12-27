@@ -18,6 +18,9 @@
 <div class="strip"><div class="striptop"><b>02</b> Pulse coverage <strong id="groupLabel"></strong></div><div id="zones" class="segments"></div></div>
 </section>
 <div class="eyebrow"><strong>Live FX</strong><span id="hint">APC40 mkII &nbsp; / &nbsp; top row first</span><span id="now"></span><label><input id="tap" type="checkbox"> Tap blackout</label><label><input id="led" type="checkbox" disabled> Pad lights</label></div>
+<section id="banks" aria-label="Energy banks">
+<button id="downshift">Bring It Down</button><button id="peak">Peak Time</button>
+<span id="bankState" role="status"></span></section>
 <div id="pads" aria-label="APC controls"></div>
 <div id="extra" aria-label="Additional looks"></div>
 <section class="readout" role="status"><div class="bar"></div><div class="event"><b id="action">Practice without output</b><p id="info">Tap an effect again to release it. Hold Blackout to go dark. Return exits a build or drop.</p></div><button id="clear">Release hit / blackout</button></section>

@@ -1,9 +1,7 @@
-## Club Night · Live FX
+## Two Club Night banks
 
-Open **Club Lighting → Live FX** to play all 12 looks from the laptop. Add motion, dimmer, color and bar effects, strip the room back, or run a 16-beat build and 16-beat drop. Return restores the previous layers.
+With the matching Gaslight XT show, **Live FX** gains **Peak Time** and **Bring It Down**. The opening bank plays through once, then looks 13–24 loop. Bring It Down restarts scene 01 without replaying the white intro. Peak Time goes straight to the second bank.
 
-Live FX opens in rehearsal with no output. Start Club Night as usual and wait for the opening to finish. On the updated Gaslight XT use **APC Stage → Pair Mac** and enter the six digits in **Pair XT**. A physical APC40 mkII is optional. Its 40 pads keep their positions.
+The scene buttons and APC40 scene row follow the active bank. Build and Drop return to the previous look. Stop Show remains on the main panel. Live FX starts in rehearsal. Use APC Stage → Pair Mac on the XT and Pair XT on the Mac after the opening.
 
-The four-second blackout defaults to hold and release. Live hits are limited to the two side strobes. Stop Show and the standard lighting controls remain on the main panel. Use Open MA Remote for the console’s pixel, gobo and track controls.
-
-Existing booths can continue using the standard controls. Live FX requires the matching Club Night show on the XT. No console files are installed by this app update.
+The new buttons stay disabled on older XT shows. Updating DJ Bridge does not install show files or change the lighting output by itself.

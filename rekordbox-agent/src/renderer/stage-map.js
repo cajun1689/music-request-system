@@ -2,6 +2,7 @@
 (function(root) {
   "use strict";
   const looks = ["Afterglow","Tidal Glass","Backbeat","Night Train","Cross Talk","Halo","Sidewinder","Undertow","Voltage","Breakwater","Solar","Last Light"];
+  const peakLooks = ["Jetstream", "Pink Noise", "Blue Steel", "Fireline", "Switchback", "Prism Run", "Neon Tide", "Hot Circuit", "Split Rail", "Whitecap", "Rush Hour", "Supernova"];
   const colors = ["#ffab73","#46ddcb","#fc6b93","#ff893e","#e987ef","#72a7ff","#bd88ff","#7586c8","#fd7358","#85ddff","#f5bc54","#dccda2"];
   const leds=[9,33,57,60,53,41,49,43,5,37,13,105];
   const rates=["4 beats","2 beats","1 beat","2 Hz"];
@@ -55,7 +56,7 @@
       clear() {held.clear();bins.clear();}
     };
   }
-  const api={looks,pads,extra,rates,groups,isAPC,decoder,byOp};
+  const api={looks,peakLooks,pads,extra,rates,groups,isAPC,decoder,byOp};
   if(typeof module!=="undefined"&&module.exports)module.exports=api;
   else root.APCStage=api;
 })(typeof window==="undefined"?{}:window);

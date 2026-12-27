@@ -23,3 +23,9 @@ h1{font-weight:600;letter-spacing:-1.4px;font-size:34px;line-height:1.05;margin:
 #extra .pad{height:auto;flex-direction:row;align-items:center;padding:9px 12px}
 @media(max-width:850px){#extra .pad{padding:8px}#extra small{letter-spacing:0}}
 @media(max-height:830px){main{padding:15px 20px}.deck,.readout{margin-top:11px}.eyebrow{margin:10px 0 7px}.strip{padding:10px 12px}.pad{height:clamp(52px,7.9vh,68px)}}
+
+#banks{display:flex;align-items:center;gap:8px;margin-bottom:10px;flex-wrap:wrap}
+#banks button{font-size:14px;padding:9px 16px;font-weight:680}
+#downshift{color:#68efdf;border-color:#3f847d}#peak{color:#ffbd81;border-color:#a56b3f}
+#downshift.chosen{background:#68efdf;color:#091923}#peak.chosen{background:#ffbd81;color:#291710}
+#bankState{color:#b1bdd2;font-size:13px;margin-left:6px}

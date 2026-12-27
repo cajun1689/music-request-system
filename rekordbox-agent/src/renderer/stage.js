@@ -2,7 +2,10 @@
   'use strict';
   const $=id=>document.getElementById(id), map=window.APCStage, api=window.stageAPI;
   const pads=new Map(), holders=new Map(), knobs={rate:[],zone:[]};
-  const describe=op=>map.byOp.get(op)?.label || map.extra.find(x=>x.op===op)?.label || op;
+  let supportsBanks=false;
+  const bankName=op=>({downshift:"Bring It Down",peak:"Peak Time",bankinfo:"Bank support"})[op]||
+    (op?.startsWith("high")?map.peakLooks[Number(op.slice(4))-1]:"");
+  const describe=op=>bankName(op)||map.byOp.get(op)?.label || map.extra.find(x=>x.op===op)?.label || op;
   let mode="idle", rate=2,zone=1,pressedFx="", coolUntil=0,blackUntil=0;
   let access,input,output,timeout,previewTick,midiGeneration=0,lastLight="";
   const live=window.LiveSurface.model(render);
@@ -24,7 +27,15 @@
     const state=live.get();
     if(mode==="idle"&&!state.mode&&$("action").textContent.match(/Practice · (Build|Drop) on/))announce("Practice · Returned","Your previous layers are active again.");
     if(mode==="idle"&&state.mode==="impact"&&$("action").textContent==="Practice · Build on")announce("Practice · Drop on","Returning in 16 beats. Tap Return to exit sooner.");
-    $("now").textContent=[state.bpm?state.bpm+" BPM":"",map.looks[state.look-1],window.LiveSurface.names[state.mode],state.auto?"Cycle":state.tracks?"Tracks":""].filter(Boolean).join(" · ");
+    const peak=state.look>12;
+    const canUse=mode==="idle"||mode==="linked"&&supportsBanks;
+    for(const id of ["downshift","peak"]){
+      const b=$(id);
+      b.disabled=!canUse;
+      b.classList.toggle("chosen",state.look>0&&peak===(id==="peak")&&!state.mode);
+    }
+    $("bankState").textContent=canUse?(state.mode?"Return restores the previous bank":peak?"Peak Time · 13–24 loop":"Opening set · 01–12 then Peak Time"):"Two banks need the updated XT show";
+    $("now").textContent=[state.bpm?state.bpm+" BPM":"",peak?map.peakLooks[state.look-13]:map.looks[state.look-1],window.LiveSurface.names[state.mode],state.auto?"Cycle":state.tracks?"Tracks":""].filter(Boolean).join(" · ");
     $("tap").disabled=holders.has("down")||state.fx==="down"||mode==="pairing";
     $("rateLabel").textContent=map.rates[rate-1];
     $("groupLabel").textContent=mode==="idle"?["Sides only","Through COB","Through PARs","Through bar","Through movers","All linked"][zone-1]:"Sides only";
@@ -33,6 +44,12 @@
     for(const [op,el] of pads){
       el.disabled=mode==="pairing"||(op.startsWith('zone')&&op!=="zone1"&&mode!=="idle");
       el.classList.toggle("chosen",Boolean(live.active(op)));
+      if(op.startsWith("look")){
+        const i=Number(op.slice(4)),label=(peak?map.peakLooks:map.looks)[i-1];
+        el.firstChild.textContent="LOOK  "+String(peak?i+12:i).padStart(2,"0");
+        if(el.lastChild)el.lastChild.textContent=label;
+        el.setAttribute("aria-label",label);
+      }
       if(op==="down")el.firstChild.textContent=$("tap").checked?"TAP · 4s":"HOLD · 4s";
       el.classList.toggle("pressed",holders.has(op)&&(!['blast','down'].includes(op)||pressedFx===op));
     }
@@ -80,6 +97,8 @@
     if(!live.apply(op)){announce("Temporary effect active","Press Return first or select another look.");return;}
     const active=live.active(op), toggle=window.LiveSurface.effects[op]||window.LiveSurface.names[op]||op==="auto";
     const description={
+      peak:"Start scene 13 and loop the twelve peak looks.",
+      downshift:"Start scene 01 and build back up without the white intro.",
       rise:"Build for 16 beats, drop for 16, then return. Tap Drop to skip ahead.",
       impact:"Go straight to the drop for 16 beats. Tap again to return sooner.",
       thin:"Leave four beams in the dark. Tap again to restore your mix.",
@@ -93,7 +112,10 @@
     }[op];
     announce("Practice · "+describe(op)+(toggle?(active?" on":" off"):""),toggle&&!active?"Previous layer restored.":description||"Rehearsal only. No lighting output.");
   }
+  for(const id of ["peak","downshift"])$(id).onclick=()=>act(id);
   function act(op){
+    if(op.startsWith("look")&&live.get().look>12)op="high"+op.slice(4);
+    if(mode==="linked"&&!supportsBanks&&["peak","downshift"].includes(op))return;
     if(mode==="idle")practice(op);
     else if(mode==="linked"){
       if(op.startsWith("zone")&&op!=="zone1"){announce("Sides only","Wider coverage is locked on the XT.");return;}
@@ -210,13 +232,20 @@
     };
     api.listen(e=>{
       if(e.state!==mode){
-        stopSim();mode=e.state;live.reset();zone=1;rate=2;holders.clear();decoder.clear();coolUntil=blackUntil=0;
+        supportsBanks=false;stopSim();mode=e.state;live.reset();zone=1;rate=2;holders.clear();decoder.clear();coolUntil=blackUntil=0;
         $("status").textContent={idle:"Rehearsal",pairing:"Pairing…",linked:"XT linked"}[mode];
         document.body.classList.toggle('linked',mode==="linked");
         $("setup").textContent=mode==="idle"?"Pair XT":"Disconnect XT";$("pair").hidden=true;
         $("target").textContent=mode==="linked"?"XT · 10.10.1.241 · side hits only":mode==="idle"?"Rehearsal · no messages to MA":"Waiting for 10.10.1.241";
         if(mode==="idle")announce("Rehearsal",e.reason||"Disconnected.");
         if(mode==="pairing")announce("Checking Club Night","Lighting controls are locked until the XT replies.");
+      }
+      if(e.state==="linked"&&e.status==="joined"&&e.action==="pair"){
+        api.action("bankinfo").catch(()=>{});
+      }
+      if(e.action==="bankinfo"){
+        supportsBanks=e.status==="banks";
+        if(!supportsBanks){render();return;}
       }
       if(e.rate)rate=e.rate;
       const before=live.get();

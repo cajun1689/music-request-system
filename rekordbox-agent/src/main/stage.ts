@@ -8,7 +8,7 @@ import { oscCommand, oscString, decodeOSCString, LIGHTING_COMMAND_PORT } from ".
 export const STAGE_REPLY_PORT = 9151;
 export const STAGE_TARGET = "10.10.1.241";
 export const validAction = (op: unknown): op is string => typeof op === 'string' &&
-  /^(?:look(?:[1-9]|1[012])|ink(?:1[3-9]|20)|orbit|snake|rails|backbeat|kick|runner|echo|edgeoff|base|thin|rise|impact|blast|blacktap|zone[1-6]|rate[1-4]|down|up|flash|lift|single|cancel|next|move|pulse|color|follow|bar|baroff|barauto|auto|build|resume)$/.test(op);
+  /^(?:(?:look|high)(?:[1-9]|1[012])|peak|downshift|bankinfo|ink(?:1[3-9]|20)|orbit|snake|rails|backbeat|kick|runner|echo|edgeoff|base|thin|rise|impact|blast|blacktap|zone[1-6]|rate[1-4]|down|up|flash|lift|single|cancel|next|move|pulse|color|follow|bar|baroff|barauto|auto|build|resume)$/.test(op);
 export function stageInterfaces() {
   return Object.entries(networkInterfaces()).flatMap(([name, list]) =>
     (list ?? []).filter(x => !x.internal && x.family === 'IPv4' &&
@@ -16,7 +16,7 @@ export function stageInterfaces() {
       +x.address.split('.')[3]<255).map(x => ({name, ip:x.address})));
 }
 const path = "/djbridge/stage";
-const results = new Set(["joined","ok","sent","blocked","held","black","return","burst","released","speed","coverage","sides","disarmed"]);
+const results = new Set(["joined","banks","ok","sent","blocked","held","black","return","burst","released","speed","coverage","sides","disarmed"]);
 export function stageReply(data:Buffer, session:string) {
   const value = decodeOSCString(data,path);
   if (!value || !data.equals(Buffer.concat([oscString(path),oscString(",s"),oscString(value)]))) return;
@@ -24,7 +24,7 @@ export function stageReply(data:Buffer, session:string) {
   const [tag,id,n,status,rate,depth,limit,live]=fields;
   if (fields.length!==8 || tag!=='stage2' || id!==session || !/^[1-9]\d{0,8}$/.test(n) ||
     !results.has(status) || !/^[1-4]$/.test(rate) || depth!=="1" || limit!=="1") return;
-  if(!/^(?:[0-9]|1[0-2]),(?:HOLD|CYCLE|BUILD|DROP|BREAKDOWN|TRACKS|ARMED),(?:[0-9]|1[0-2]),(?:[0-9]|1[0-2]),(?:[0-9]|1[0-9]|20),(?:[0-9]|1[01]),[01],[01],[0-9]{1,3}$/.test(live))return;
+  if(!/^(?:[0-9]|1[0-9]|2[0-4]),(?:HOLD|CYCLE|BUILD|DROP|BREAKDOWN|TRACKS|ARMED),(?:[0-9]|1[0-2]),(?:[0-9]|1[0-2]),(?:[0-9]|1[0-9]|20),(?:[0-9]|1[01]),[01],[01],[0-9]{1,3}$/.test(live))return;
   return {n:+n,status,rate:+rate,depth:1,limit:1,live};
 }
 export type StageEvent = {state:"idle"|"pairing"|"linked",reason?:string,status?:string,action?:string,rate?:number,live?:string};
@@ -64,6 +64,7 @@ export class StageLink {
       if(reply.status==='disarmed'){this.close("XT disarmed.");return;}
       this.joined=true;this.lastAck=this.deps.now();
       if(item.op!=="ping")this.lastPing=this.lastAck-920;
+      if(reply.status==="banks"&&item.op!=="bankinfo")return;
       this.notify({state:"linked",action:item.op,status:reply.status,rate:reply.rate,live:reply.live});
     });
     this.timer=setInterval(()=>this.tick(),250);

@@ -87,7 +87,34 @@ test("Stage panel with a mock USB controller lights the right notes and sends ca
  assert.deepEqual(commands,['rise','impact','resume','blast','blast','down','up','blacktap','blacktap','rate4']);
  receive({state:'linked',status:'ok',live:'9,BUILD,0,0,0,0,0,0,120'});
  assert.equal(leds.slice(-40).find(c=>c[1]===3)[2],3);
- device.state="disconnected";ports.onstatechange();
+ receive({state:'linked',status:'ok',live:'1,TRACKS,0,0,0,0,0,0,120'});
+ assert.equal(node('peak').disabled,true);
+ receive({state:'linked',action:'bankinfo',status:'banks',live:'1,TRACKS,0,0,0,0,0,0,120'});
+ assert.equal(node('peak').disabled,false);
+ node('peak').onclick();
+ receive({state:'linked',status:'sent',action:'peak',live:'13,TRACKS,0,0,0,0,0,0,120'});
+ assert.match(node('now').textContent,/Jetstream/);
+ tap(32);extra[3].onclick();node('downshift').onclick();
+ assert.deepEqual(commands.slice(-4),['peak','high1','high10','downshift']);
+ receive({state:'linked',status:'sent',action:'downshift',live:'1,TRACKS,0,0,0,0,0,0,120'});
+ assert.match(node('now').textContent,/Afterglow/);
+ device.state="disconnected" ;ports.onstatechange();
  assert.equal(commands.at(-1),'cancel');assert.equal(node('midi').textContent,'Connect APC40');
  assert.equal(device.onmidimessage,null);assert.equal(node('led').checked,false);
+});
+test("Opening bank plays once, Peak wraps to 13, and downshift returns without a white intro",()=>{
+ const m=surface.model(()=>{});
+ try {
+  assert.equal(grid.peakLooks.length,12);
+  assert.equal(new Set(grid.peakLooks).size,12);
+  for(const key of ["downshift","peak","bankinfo","high1","high12"])assert.ok(validAction(key));
+  for(const key of ["high0","high13","high01","peak ","downshift;stop","high-1"])assert.equal(validAction(key),false);
+  m.apply('downshift');
+  for(let i=1;i<=24;i++){assert.equal(m.get().look,i);m.apply('next');}
+  assert.equal(m.get().look,13);
+  m.apply('high12');m.apply('rise');m.apply('resume');assert.equal(m.get().look,24);
+  m.apply('downshift');assert.equal(m.get().look,1);
+  m.apply('peak');assert.equal(m.get().look,13);
+  m.sync('19,TRACKS,0,0,0,0,0,0,115');assert.equal(m.get().look,19);assert.ok(m.active('look7'));
+ }finally{m.reset();}
 });
