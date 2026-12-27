@@ -170,3 +170,8 @@
   el('lighting-normal').addEventListener('click', () => action(() => bridge.finishLightingOpening()));
   el('lighting-migrate').addEventListener('click', () => action(() => bridge.migrateLighting()));
 })();
+
+document.getElementById("open-stage")?.addEventListener("click", async () => {
+  try { await window.bridge.openStage(); }
+  catch { document.getElementById("lighting-action-feedback").textContent = "Could not open Live FX. Reopen DJ Bridge to try again."; }
+});

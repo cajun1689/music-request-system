@@ -1,9 +1,9 @@
-DJ Bridge 1.14.12 for Mac
+## Club Night · Live FX
 
-- **Share Lights** lets the music DJ invite one other operator. On the second Mac, leave Music connectors off, enter the eight-digit code and press **Join Lights** within 90 seconds. Both Macs need this update.
-- **Build Up** now covers all eight lighting groups. The bar PARs join the chase and the side strobes get a gentler brightness pulse. Dark groups stay dark.
-- **Resume** checks the group levels after the last pulse to recover lights that stayed dim.
+Open **Club Lighting → Live FX** to play all 12 looks from the laptop. Add motion, dimmer, color and bar effects, strip the room back, or run a 16-beat build and 16-beat drop. Return restores the previous layers.
 
-Both operators can run lighting scenes. The music DJ keeps control of the music feed, visuals and Fog Burst. Use **End Sharing** or **Leave Lights** to disconnect the second operator.
+Live FX opens in rehearsal with no output. Start Club Night as usual and wait for the opening to finish. On the updated Gaslight XT use **APC Stage → Pair Mac** and enter the six digits in **Pair XT**. A physical APC40 mkII is optional. Its 40 pads keep their positions.
 
-The Gaslight XT has the matching controller installed. Update the Macs between sets. No additional booth installation is needed for this show.
+The four-second blackout defaults to hold and release. Live hits are limited to the two side strobes. Stop Show and the standard lighting controls remain on the main panel. Use Open MA Remote for the console’s pixel, gobo and track controls.
+
+Existing booths can continue using the standard controls. Live FX requires the matching Club Night show on the XT. No console files are installed by this app update.

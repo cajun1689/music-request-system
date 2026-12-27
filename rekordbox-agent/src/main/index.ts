@@ -1,3 +1,4 @@
+import { installStage } from "./stage-window";
 import {
   app,
   BrowserWindow,
@@ -93,6 +94,7 @@ const djayReader = new DjayReader();
 djayReader.read();
 let tray: Tray | null = null;
 let mainWindow: BrowserWindow | null = null;
+installStage(()=>mainWindow&&!mainWindow.isDestroyed()?mainWindow.webContents:undefined);
 let lighting: LightingController | null = null;
 let eqCheck: EQCheck | null = null;
 const visuals = new VisualsSender({

@@ -4,6 +4,7 @@ try {
   var ipcRenderer = electron.ipcRenderer;
 
   contextBridge.exposeInMainWorld("bridge", {
+    openStage: function () { return ipcRenderer.invoke("open-stage"); },
     getEQCheck: function () { return ipcRenderer.invoke("eq-check-status"); },
     setEQCheck: function (enabled) { return ipcRenderer.invoke("eq-check-set", enabled); },
     onEQCheck: function (callback) {
