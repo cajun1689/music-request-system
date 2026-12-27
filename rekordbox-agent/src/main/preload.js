@@ -31,6 +31,8 @@ try {
     finishLightingOpening: function () { return ipcRenderer.invoke("lighting-normal"); },
     startClubNight: function () { return ipcRenderer.invoke("lighting-start"); },
     discoBall: function () { return ipcRenderer.invoke("lighting-disco"); },
+    peakTime: function () { return ipcRenderer.invoke("lighting-peak"); },
+    bringItDown: function () { return ipcRenderer.invoke("lighting-downshift"); },
     buildUp: function () { return ipcRenderer.invoke("lighting-buildup"); },
     shareLights: function (open) { return ipcRenderer.invoke("lighting-share", open); },
     joinLights: function (code) { return ipcRenderer.invoke("lighting-join", code); },

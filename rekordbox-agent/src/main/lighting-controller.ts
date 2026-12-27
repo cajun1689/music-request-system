@@ -46,6 +46,7 @@ export interface LightingStatus {
   address: string | null; station: string | null; owner: string | null; timer: boolean; colors: boolean;
   opening: boolean; disco: "ready" | "active" | "unavailable" | null;
   buildup: BuildUpStatus;
+  clubBank?: "first" | "peak" | "idle" | "unsupported";
   guest?: boolean;
   sharing?: "ready" | "waiting" | "active";
   inviteCode?: string;
@@ -109,6 +110,7 @@ export class LightingController {
       this.current.sharing = undefined;
       this.current.disco = null;
       this.current.buildup = null;
+      this.current.clubBank = undefined;
       delete this.current.deckReadout;
     }
     this.options.onStatus(this.getStatus());
@@ -322,6 +324,11 @@ export class LightingController {
             if (state !== this.current.sharing) this.emit({ sharing: state,
               inviteCode: state === "waiting" ? this.current.inviteCode : undefined });
           }
+          const response = await this.request("hello", address, network, "banks");
+          if (!current(response)) return;
+          const clubBank = response.result === "bank_peak" ? "peak" : response.result === "bank_first" ? "first"
+            : response.result === "bank_idle" ? "idle" : "unsupported";
+          if (clubBank !== this.current.clubBank) this.emit({ clubBank });
         }).catch(() => {}); // Refresh on the next successful heartbeat.
       }
     } catch (error) {
@@ -337,9 +344,12 @@ export class LightingController {
     } finally { this.busy = false; }
   }
   async migrated(): Promise<void> { await this.tick(); }
-  async startClub(scene: "start" | "early_clean" | "disco" | "buildup" | "resume" = "start"): Promise<LightingStatus> {
+  async startClub(scene: "start" | "early_clean" | "disco" | "buildup" | "resume" | "peak" | "downshift" = "start"): Promise<LightingStatus> {
     if (this.utilityBusy || this.scenePending) throw new Error("A lighting control is still finishing");
     if (scene === "disco" && !this.current.enabled) throw new Error("Connect lighting before using Disco Ball.");
+    const switchBank = scene === "peak" || scene === "downshift";
+    if (switchBank && (!this.current.enabled || this.current.opening || this.current.disco === "active" ||
+        !["peak","first"].includes(this.current.clubBank ?? ""))) throw new Error("Wait for an active Club Night bank on the updated booth.");
     const bankAction = scene === "buildup" || scene === "resume";
     if (bankAction && !this.current.enabled) throw new Error("Connect lighting before using Build Up.");
     const mine = ++this.sceneRequest;
@@ -357,6 +367,22 @@ export class LightingController {
       }
       const { address } = this.current;
       const network = this.network;
+      if (switchBank) {
+        const current = (answer: LightingReply) => {
+          assertCurrent();
+          if (!this.canPlay() || this.current.state !== "ready" || this.network !== network ||
+              this.current.address !== address || answer.owner !== this.ownerId) throw new Error("Lighting control changed. Check the booth.");
+        };
+        const probe = await this.request("hello", address, network, "banks");
+        current(probe);
+        if (!["bank_first", "bank_peak"].includes(probe.result)) throw new Error("Wait for an active Club Night bank on the updated booth.");
+        const answer = await this.request(scene, address, network);
+        current(answer);
+        const clubBank = scene === "peak" ? "peak" : "first";
+        if (answer.result !== "bank_" + clubBank) throw new Error("The booth did not confirm the bank change. Check the active look.");
+        this.emit({ clubBank, timer: answer.timer, colors: answer.colors, opening: answer.opening, error: null });
+        return this.getStatus();
+      }
       if (scene === "buildup") {
         if (this.current.opening || this.current.disco === "active") throw new Error("Wait for Club Night to resume before building.");
         const bpm = this.current.bpm;
@@ -413,6 +439,7 @@ export class LightingController {
       this.openingTrack = reply.result === "started" ? openingTrack : null;
       const released = reply.result === "resumed" || this.current.disco === "active";
       this.emit({ timer: reply.timer, colors: reply.colors, opening: reply.opening,
+        clubBank: undefined,
         buildup: this.current.buildup === "unavailable" ? "unavailable" : "idle",
         disco: scene === "disco" ? "active" : released ? "ready" : this.current.disco });
       return this.getStatus();
@@ -456,6 +483,7 @@ export class LightingController {
       if (reply.result !== expected) throw new Error(`MA: ${reply.result}`);
       if (action !== "fog") this.openingTrack = null;
       this.emit({ timer: reply.timer, colors: reply.colors, opening: reply.opening, error: null,
+        clubBank: action === "fog" ? this.current.clubBank : undefined,
         buildup: action === "fog" || this.current.buildup === "unavailable" ? this.current.buildup : "idle",
         disco: action !== "fog" && this.current.disco === "active" ? "ready" : this.current.disco });
     } finally {

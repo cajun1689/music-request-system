@@ -1,7 +1,5 @@
-## Two Club Night banks
+## Club Lighting • main controls
 
-With the matching Gaslight XT show, **Live FX** gains **Peak Time** and **Bring It Down**. The opening bank plays through once, then looks 13–24 loop. Bring It Down restarts scene 01 without replaying the white intro. Peak Time goes straight to the second bank.
+**Bring It Down** and **Peak Time** sit next to **Build Up**. Both work on the main lighting connection, including a second DJ using Share Lights. No APC40 or Live FX pairing is needed.
 
-The scene buttons and APC40 scene row follow the active bank. Build and Drop return to the previous look. Stop Show remains on the main panel. Live FX starts in rehearsal. Use APC Stage → Pair Mac on the XT and Pair XT on the Mac after the opening.
-
-The new buttons stay disabled on older XT shows. Updating DJ Bridge does not install show files or change the lighting output by itself.
+Bring It Down returns to Afterglow without repeating the white intro. Peak Time starts Jetstream and loops scenes 13–24. The highlighted button follows the booth. Both buttons stay disabled until the matching Gaslight Club Night show reports an active bank. Updating the app alone leaves the booth show unchanged.

@@ -239,7 +239,9 @@
     .btn.secondary:hover { background: var(--input-border); }
     #lighting-disco.active, #lighting-buildup.active { background: var(--accent); color: white; opacity: 1; }
     #lighting-build-row { align-items: center; gap: 10px; }
-    #lighting-buildup { min-width: 108px; }
+    #lighting-build-row { display: grid; grid-template-columns: 1fr 1.3fr 1fr; gap: 6px; }
+    #lighting-build-row .btn { width: 100%; padding-inline: 3px; white-space: nowrap; }
+    #lighting-build-row .bank-on { background: var(--accent); color: white; }
     #lighting-code { width: 125px; letter-spacing: 1px; margin: 0; }
     #lighting-share-detail { font-size: 12px; line-height: 1.4; color: var(--text-dim); }
     #lighting-invite { font: bold 16px monospace; letter-spacing: 2px; }
@@ -588,8 +590,10 @@
       <div class="btn-row"><button class="btn" id="lighting-stop" style="background:#a52b37;color:white">Stop Show</button><button class="btn secondary" id="lighting-white">White Only</button><button class="btn secondary" id="lighting-early-clean" title="Start the 12 SHEHDS movers in white and pale gold, synced to DJ tempo">Early Clean</button></div>
       <div class="btn-row" id="lighting-build-row">
         <button class="btn secondary" id="lighting-buildup" disabled>Build Up</button>
-        <span id="lighting-build-status" role="status"></span>
+        <button class="btn secondary" id="lighting-downshift" title="Restart at Afterglow, then return to Peak automatically" disabled>Bring It Down</button>
+        <button class="btn secondary" id="lighting-peak" title="Jump to Jetstream and loop scenes 13–24" disabled>Peak Time</button>
       </div>
+      <div id="lighting-build-status" role="status"></div>
       <div class="btn-row"><button class="btn secondary" id="lighting-disco" disabled>Disco Ball</button><button class="btn secondary" id="lighting-fog">Fog Burst · 100% for 30s</button></div>
       <div id="lighting-action-feedback" role="status" style="font-size:12px"></div>
       <div class="btn-row" id="lighting-share-row">

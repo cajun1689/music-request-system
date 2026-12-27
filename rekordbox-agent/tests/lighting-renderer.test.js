@@ -103,3 +103,21 @@ test('Disco Ball waits for confirmation, shows Start as Resume, and locks while 
  const pending=f.click('lighting-disco');await f.click('lighting-stop');finish({...f.state,disco:'active'});await pending;
  assert.equal(disco.textContent,'Disco Ball');assert.equal(start.textContent,'Start Club Night');
 });
+test('Main lighting row switches XT banks without any Live FX or APC session',async()=>{
+ const calls=[];
+ const f=fixture({
+  peakTime:async()=>{calls.push('peak');return {...f.state,clubBank:'peak'};},
+  bringItDown:async()=>{calls.push('first');return {...f.state,clubBank:'first'};}
+ });
+ await Promise.resolve();
+ const p=f.node('lighting-peak'),d=f.node('lighting-downshift');
+ const html=fs.readFileSync('src/renderer/index.html','utf8');
+ assert.match(html,/id="lighting-build-row"[^]*?id="lighting-buildup"[^]*?id="lighting-downshift"[^]*?id="lighting-peak"[^]*?id="lighting-build-status"/);
+ for(const s of [{clubBank:undefined},{clubBank:'idle'},{clubBank:'unsupported'},{enabled:false},{opening:true},{disco:'active'},{state:'standby'},{buildup:'mirror'}]){
+  f.update({...f.state,clubBank:'first',...s});assert.equal(p.disabled,true);assert.equal(d.disabled,true);
+ }
+ f.update({...f.state,clubBank:'first',guest:true});
+ assert.equal(p.disabled,false);assert.equal(d.disabled,false);assert.match(d.className,/bank-on/);
+ await f.click('lighting-peak');assert.match(p.className,/bank-on/);assert.doesNotMatch(d.className,/bank-on/);
+ await f.click('lighting-downshift');assert.deepEqual(calls,['peak','first']);assert.match(d.className,/bank-on/);
+});

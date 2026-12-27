@@ -96,7 +96,7 @@ export function parseLightingReply(packet: Buffer): LightingReply | null {
     ...(fields.length === 14 ? { sharedBpm: Number(fields[13]) } : {}) };
 }
 
-const LIGHTING_OPERATIONS = ["hello", "claim", "heartbeat", "release", "start", "stop", "white", "fog", "early_clean", "disco", "buildup", "resume", "normal", "tempo", "track", "invite", "unshare", "join", "guest", "leave"] as const;
+const LIGHTING_OPERATIONS = ["hello", "claim", "heartbeat", "release", "start", "stop", "white", "fog", "early_clean", "disco", "buildup", "resume", "peak", "downshift", "normal", "tempo", "track", "invite", "unshare", "join", "guest", "leave"] as const;
 export type LightingOperation = typeof LIGHTING_OPERATIONS[number];
 export function lightingCommand(operation: LightingOperation, owner: string, nonce: string,
   replyAddress: string, label: string, payload = ""): string {
@@ -108,7 +108,7 @@ export function lightingCommand(operation: LightingOperation, owner: string, non
     if (!/^\d{8}$/.test(payload)) throw new Error("Enter the eight-digit code from the music DJ.");
   } else if (operation !== "tempo" && operation !== "track" && payload &&
       !(operation === "resume" && payload === "disco") &&
-      !(operation === "hello" && ["fog", "early_clean", "disco", "buildup", "sharing"].includes(payload))) throw new Error("Unexpected lighting payload");
+      !(operation === "hello" && ["fog", "early_clean", "disco", "buildup", "sharing", "banks"].includes(payload))) throw new Error("Unexpected lighting payload");
   const safeLabel = label.replace(/[^\w .-]/g, "").trim().slice(0, 64) || "DJ Bridge";
   return `Plugin ${LIGHTING_PLUGIN} '${[operation, owner, nonce, replyAddress, safeLabel, payload || "-"].join("|")}'`;
 }

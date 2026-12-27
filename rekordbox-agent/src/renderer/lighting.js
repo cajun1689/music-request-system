@@ -111,6 +111,14 @@
     el('lighting-disco').disabled = pending || !!build || !s.enabled || s.state !== 'ready' || s.opening || s.disco !== 'ready';
     el('lighting-disco').textContent = discoActive ? 'Disco Ball · On' : 'Disco Ball';
     el('lighting-disco').className = discoActive ? 'btn secondary active' : 'btn secondary';
+    const hasBank = s.clubBank === 'first' || s.clubBank === 'peak';
+    const bankReady = !pending && s.enabled && s.state === 'ready' && !s.opening && !discoActive && !build && hasBank;
+    for (const [id, bank] of [['downshift','first'],['peak','peak']]) {
+      const button = el('lighting-' + id);
+      button.disabled = !bankReady;
+      button.className = 'btn secondary' + (s.clubBank === bank ? ' bank-on' : '');
+    }
+    if (s.state === 'ready' && s.clubBank === 'unsupported') el('lighting-build-status').textContent += ' Update the booth show for both banks.';
     el('lighting-early-clean').disabled = el('lighting-start').disabled;
     el('lighting-stop').disabled = s.enabled && s.state === 'standby';
     el('lighting-fog').disabled = pending || !!s.guest || (s.enabled && !['ready', 'migration'].includes(s.state));
@@ -160,6 +168,8 @@
   el('lighting-find').addEventListener('click', () => action(() => bridge.findLighting(el('lighting-address').value)));
   el('lighting-start').addEventListener('click', () => action(() =>
     state && builds[state.buildup] ? bridge.resumeBuildUp() : bridge.startClubNight()));
+  el('lighting-downshift').addEventListener('click', () => action(() => bridge.bringItDown()));
+  el('lighting-peak').addEventListener('click', () => action(() => bridge.peakTime()));
   el('lighting-buildup').addEventListener('click', () => action(() => bridge.buildUp()));
   el('lighting-disco').addEventListener('click', () => action(() => bridge.discoBall()));
   el('lighting-stop').addEventListener('click', () => action(() => bridge.stopClubShow(), true));

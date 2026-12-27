@@ -380,3 +380,25 @@ test('buildup and resume accept only the exact lighting verbs',()=>{
  }
  assert.match(lightingCommand('hello',id,nonce,'10.10.1.79','DJ','buildup'),/buildup'$/);
 });
+test('Main panel banks require an active compatible booth and positive reply, including a guest',async()=>{
+ for(const guest of [true,false]){
+  const c=new LightingController({connectors:{start:async()=>{},stop:async()=>{}},onStatus:()=>{}});
+  c.current={...c.getStatus(),guest,enabled:true,state:'ready',address:'10.10.1.241'}; c.network={address:'10.10.1.79'};c.owned=!guest;
+  const calls=[];let capability='hello',result='bank_idle';
+  c.request=async(op,_,__,payload)=>{calls.push([op,payload]);return {result:op==='hello'?capability:result,owner:c.ownerId,timer:true,colors:true,opening:false};};
+  await assert.rejects(c.startClub('peak'),/active Club Night/);assert.equal(calls.length,0);
+  c.current.clubBank='first';await assert.rejects(c.startClub('peak'),/active Club Night/);assert.deepEqual(calls,[['hello','banks']]);
+  capability='bank_first';await assert.rejects(c.startClub('peak'),/did not confirm/);
+  result='bank_peak';assert.equal((await c.startClub('peak')).clubBank,'peak');
+  capability='bank_peak';result='bank_first';assert.equal((await c.startClub('downshift')).clubBank,'first');
+  assert.deepEqual(calls.slice(-4).map(([op])=>op),['hello','peak','hello','downshift']);
+ }
+});
+test('Stopping cancels any in-flight energy bank check', async()=>{
+ const c=new LightingController({connectors:{start:async()=>{},stop:async()=>{}},onStatus:()=>{}});
+ c.current={...c.getStatus(),enabled:true,state:'ready',address:'10.10.1.241',clubBank:'peak'};c.network={address:'10.10.1.79'};c.owned=true;
+ const calls=[];let complete;
+ c.request=async(op)=>{calls.push(op);return op==='hello'?new Promise(r=>{complete=r}):{result:'stopped',owner:c.ownerId};};
+ const pending=c.startClub('downshift');await c.control('stop');complete({result:'bank_peak',owner:c.ownerId});
+ await assert.rejects(pending,/superseded/);assert.deepEqual(calls,['hello','stop']);assert.equal(c.getStatus().clubBank,undefined);
+});
