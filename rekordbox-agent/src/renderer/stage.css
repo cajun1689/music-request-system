@@ -29,3 +29,18 @@ h1{font-weight:600;letter-spacing:-1.4px;font-size:34px;line-height:1.05;margin:
 #downshift{color:#68efdf;border-color:#3f847d}#peak{color:#ffbd81;border-color:#a56b3f}
 #downshift.chosen{background:#68efdf;color:#091923}#peak.chosen{background:#ffbd81;color:#291710}
 #bankState{color:#b1bdd2;font-size:13px;margin-left:6px}
+
+#miniCheck{margin:10px 0;padding:12px 14px;border:1px solid #455368;border-radius:10px;background:#171e2a}
+#miniCheck:not([hidden]){display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px}
+#miniCheck strong{color:#80e0ca;font-size:14px}
+#miniCheck p,#miniStatus{font-size:12px;color:#c4cedc;margin:0;line-height:1.5}
+#miniStatus{display:block}
+#miniNotes{display:flex;gap:5px}
+#miniNotes span{border:1px solid #465467;border-radius:5px;background:#243043;padding:9px;font-weight:600;font-size:13px}
+#miniNotes span.held{color:#062b24;background:#8de6d5;border-color:#bbfcf0}
+
+#miniCorners{display:flex;flex:1 0 100%;justify-content:space-between;gap:15px;font-size:13px;font-weight:700}
+#miniCorners span{border:1px solid #63738b;padding:8px 12px;border-radius:6px}
+#mini7{background:#090d12;color:#eee}
+#mini0{background:#edf3fb;color:#181c24}
+#miniCorners .held{outline:3px solid #73edd3;outline-offset:1px}

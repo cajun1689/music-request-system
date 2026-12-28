@@ -7,24 +7,32 @@
 <main>
 <header><div><div class="brand"><i></i> DJ BRIDGE <span>/</span> GASLIGHT</div>
 <h1>Live <em>FX</em></h1></div>
-<div class="side"><span id="status">Rehearsal</span><button id="midi">Connect APC40</button><button id="setup">Pair XT</button></div></header>
+<div class="side"><span id="status">Rehearsal</span><button id="midi">Check APC Mini</button><button id="setup">Pair XT</button></div></header>
+<section id="miniCheck" hidden aria-label="APC Mini input check">
+  <div><strong>APC Mini · Hold pads</strong><span id="miniStatus" role="status"></span></div>
+  <div id="miniNotes" aria-label="First three pads, top row">
+    <span id="mini56">Pair · 381</span><span id="mini57">Single 1 · 382</span><span id="mini58">Single 2 · 383</span>
+  </div>
+  <div id="miniCorners"><span id="mini0">Bottom left · White / still · 60s</span><span id="mini7">Bottom right · Blackout · 4s</span></div>
+  <p>Release either corner to return. Top left three pads are input checks only. No CO₂ output.</p>
+</section>
 <section id="pair" hidden>
 <div class="linkrow"><strong>Club Night</strong><select id="adapter" aria-label="Mac network adapter"></select>
 <button id="scan">Refresh</button><input id="pin" aria-label="XT pairing code" placeholder="6-digit code" maxlength="6" type="password" inputmode="numeric" autocomplete="off"><button id="join">Link to XT</button></div>
-<p>After the 30-second opening, open APC Stage → Pair Mac on the booth XT. Enter its six digits here within 60 seconds. Pairing enables live control. An APC40 is optional.</p>
+<p>After the 30-second opening, open APC Stage → Pair Mac on the booth XT. Enter its six digits here within 60 seconds. Pairing enables live control.</p>
 </section>
 <section class="deck">
 <div id="speed" class="strip"><div class="striptop"><b>01</b> Pulse speed <strong id="rateLabel"></strong></div><div id="rates" class="segments"></div></div>
 <div class="strip"><div class="striptop"><b>02</b> Pulse coverage <strong id="groupLabel"></strong></div><div id="zones" class="segments"></div></div>
 </section>
-<div class="eyebrow"><strong>Live FX</strong><span id="hint">APC40 mkII &nbsp; / &nbsp; top row first</span><span id="now"></span><label><input id="tap" type="checkbox"> Tap blackout</label><label><input id="led" type="checkbox" disabled> Pad lights</label></div>
+<div class="eyebrow"><strong>Live FX</strong><span id="hint">Touch controls</span><span id="now"></span><label><input id="tap" type="checkbox"> Tap blackout</label></div>
 <section id="banks" aria-label="Energy banks">
 <button id="downshift">Bring It Down</button><button id="peak">Peak Time</button>
 <span id="bankState" role="status"></span></section>
-<div id="pads" aria-label="APC controls"></div>
+<div id="pads" aria-label="Lighting controls"></div>
 <div id="extra" aria-label="Additional looks"></div>
 <section class="readout" role="status"><div class="bar"></div><div class="event"><b id="action">Practice without output</b><p id="info">Tap an effect again to release it. Hold Blackout to go dark. Return exits a build or drop.</p></div><button id="clear">Release hit / blackout</button></section>
 <footer><span id="target">Rehearsal · no messages to MA</span><span>4 hits max &nbsp; / &nbsp; 4 s rest &nbsp; / &nbsp; Blackout ~4 s*</span></footer>
 <p class="note">*Console timers are approximate. Hits follow MA tempo from the first press, capped at 2 per second. The screen never flashes. Test hits only in a controlled, empty room.</p>
-</main><script src="stage-map.js"></script><script src="stage-live.js"></script><script src="stage.js"></script>
+</main><script src="stage-map.js"></script><script src="stage-live.js"></script><script src="mini-input.js"></script><script src="stage-mini.js"></script><script src="stage.js"></script>
 </body></html>

@@ -17,7 +17,7 @@ export function openStage() {
   wc.setWindowOpenHandler(()=>({action:"deny"}));
   wc.on('will-navigate',e=>e.preventDefault());
   // Chromium can check both MIDI permissions even when using plain MIDI.
-  // Allow only the packaged, isolated panel after Connect APC40 is pressed.
+  // Allow only the packaged, isolated panel during a manual APC Mini input check.
   const url=pathToFileURL(file("stage.html")).href;
   let requestUntil=0;
   const mayUseMIDI=(sender:WebContents|null,p:string)=>sender===wc && !wc.isDestroyed()

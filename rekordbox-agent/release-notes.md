@@ -1,5 +1,11 @@
-## Club Lighting • main controls
+## Gaslight Live FX · Original APC Mini
 
-**Bring It Down** and **Peak Time** sit next to **Build Up**. Both work on the main lighting connection, including a second DJ using Share Lights. No APC40 or Live FX pairing is needed.
+Open **Live FX** and choose **Check APC Mini**. Pair the XT from **APC Stage → Pair Mac** after Club Night starts. Wait for **Bottom corners live** before using the pads.
 
-Bring It Down returns to Afterglow without repeating the white intro. Peak Time starts Jetstream and loops scenes 13–24. The highlighted button follows the booth. Both buttons stay disabled until the matching Gaslight Club Night show reports an active bank. Updating the app alone leaves the booth show unchanged.
+- Hold the **bottom-left corner** for steady white with the movers still. Release to return to the running look. The limit is 60 seconds.
+- Hold the **bottom-right corner** for blackout. Release to return. The limit is four seconds.
+- Use one corner at a time. The updated booth show releases a hold if communication stops.
+
+The top three pads are input indicators only. They cannot fire CO₂. The Mini replaces the optional stage APC40 connection. The booth APC40 and the on-screen scene controls remain available.
+
+The corner controls require the updated Gaslight Club show. Updating DJ Bridge leaves the booth files unchanged.

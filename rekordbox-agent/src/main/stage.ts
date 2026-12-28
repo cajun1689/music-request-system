@@ -8,7 +8,7 @@ import { oscCommand, oscString, decodeOSCString, LIGHTING_COMMAND_PORT } from ".
 export const STAGE_REPLY_PORT = 9151;
 export const STAGE_TARGET = "10.10.1.241";
 export const validAction = (op: unknown): op is string => typeof op === 'string' &&
-  /^(?:(?:look|high)(?:[1-9]|1[012])|peak|downshift|bankinfo|ink(?:1[3-9]|20)|orbit|snake|rails|backbeat|kick|runner|echo|edgeoff|base|thin|rise|impact|blast|blacktap|zone[1-6]|rate[1-4]|down|up|flash|lift|single|cancel|next|move|pulse|color|follow|bar|baroff|barauto|auto|build|resume)$/.test(op);
+  /^(?:(?:look|high)(?:[1-9]|1[012])|peak|downshift|bankinfo|minfo|mwhite|mblack|mkeep|mend|ink(?:1[3-9]|20)|orbit|snake|rails|backbeat|kick|runner|echo|edgeoff|base|thin|rise|impact|blast|blacktap|zone[1-6]|rate[1-4]|down|up|flash|lift|single|cancel|next|move|pulse|color|follow|bar|baroff|barauto|auto|build|resume)$/.test(op);
 export function stageInterfaces() {
   return Object.entries(networkInterfaces()).flatMap(([name, list]) =>
     (list ?? []).filter(x => !x.internal && x.family === 'IPv4' &&
@@ -16,7 +16,7 @@ export function stageInterfaces() {
       +x.address.split('.')[3]<255).map(x => ({name, ip:x.address})));
 }
 const path = "/djbridge/stage";
-const results = new Set(["joined","banks","ok","sent","blocked","held","black","return","burst","released","speed","coverage","sides","disarmed"]);
+const results = new Set(["joined","miniok","whitehold","banks","ok","sent","blocked","held","black","return","burst","released","speed","coverage","sides","disarmed"]);
 export function stageReply(data:Buffer, session:string) {
   const value = decodeOSCString(data,path);
   if (!value || !data.equals(Buffer.concat([oscString(path),oscString(",s"),oscString(value)]))) return;
@@ -109,7 +109,7 @@ export class StageLink {
     if(op==='lift'||op==='cancel')this.held.flash=false;
     this.transmit(op);
     // Releases may be retried, activations never are. A fresh press supersedes a retry.
-    if(['up','lift','cancel'].includes(op)){
+    if(['up','lift','cancel','mend'].includes(op)){
       const token=this.generation;
       const index=this.index;
       setTimeout(()=>{if(token===this.generation && this.joined && this.index===index && this.pending.has(index)){

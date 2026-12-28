@@ -7,22 +7,10 @@
     (op?.startsWith("high")?map.peakLooks[Number(op.slice(4))-1]:"");
   const describe=op=>bankName(op)||map.byOp.get(op)?.label || map.extra.find(x=>x.op===op)?.label || op;
   let mode="idle", rate=2,zone=1,pressedFx="", coolUntil=0,blackUntil=0;
-  let access,input,output,timeout,previewTick,midiGeneration=0,lastLight="";
+  let timeout,previewTick;
   const live=window.LiveSurface.model(render);
   let holding=false;
-  const decoder=map.decoder((op,down)=>press(op,down,"midi"));
   const announce=(title,detail)=>{$("action").textContent=title;$("info").textContent=detail;};
-  function lightPads(force=false,off=false){
-    if(!output||(!$("led").checked&&!off))return;
-    const key=JSON.stringify(live.get());
-    if(lastLight===key&&!force)return;
-    lastLight=key;
-    try{for(const p of map.pads)if(p){
-      const lit=live.active(p.op);
-      const skip=mode==="pairing";
-      output.send([0x90,p.note,off||skip?0:lit?3:p.led]);
-    }}catch{$("led").checked=false;}
-  }
   function render(){
     const state=live.get();
     if(mode==="idle"&&!state.mode&&$("action").textContent.match(/Practice · (Build|Drop) on/))announce("Practice · Returned","Your previous layers are active again.");
@@ -53,7 +41,6 @@
       if(op==="down")el.firstChild.textContent=$("tap").checked?"TAP · 4s":"HOLD · 4s";
       el.classList.toggle("pressed",holders.has(op)&&(!['blast','down'].includes(op)||pressedFx===op));
     }
-    lightPads();
   }
   function stopSim(){
     clearTimeout(timeout);clearTimeout(previewTick);
@@ -137,7 +124,7 @@
     }
   }
   function releaseAll(){
-    holders.clear();decoder.clear();holding=false;act("cancel");
+    holders.clear();holding=false;act("cancel");
   }
   for(const p of [...map.pads,...map.extra]){
     const el=document.createElement(p?"button":"div");$(p && p.note===undefined?"extra":"pads").appendChild(el);
@@ -172,43 +159,8 @@
   $("tap").onchange=render;
   $("clear").onclick=releaseAll;
   window.addEventListener("keydown",e=>{if(e.key==="Escape"){releaseAll();$("pair").hidden=true;}});
-  window.addEventListener("blur",()=>{for(const [op,source] of holders)if(source!=="midi")press(op,false,source);});
-  function detach(){
-    midiGeneration++;
-    if(access)access.onstatechange=null;
-    if(input){input.onmidimessage=null;input.close().catch(()=>{});}
-    if(output){if($("led").checked)lightPads(true,true);output.close().catch(()=>{});}
-    input=output=access=null;
-    $("led").disabled=true;$("led").checked=false;$("midi").textContent="Connect APC40";
-    $("hint").textContent="APC40 mkII  /  top row first";
-    releaseAll();
-  }
-  $("led").onchange=()=>lightPads(true,!$("led").checked);
-  $("midi").onclick=async()=>{
-    if(input){detach();announce("APC disconnected","Touch controls remain available.");return;}
-    const gen=++midiGeneration;
-    try{
-      if(!navigator.requestMIDIAccess)throw Error("Use DJ Bridge Stage Preview for MIDI.");
-      if(api)await api.midi();
-      const ports=await navigator.requestMIDIAccess({sysex:false});
-      if(gen!==midiGeneration)return;
-      const matches=items=>Array.from(items.values()).filter(p=>p.state==="connected"&&map.isAPC(p.name));
-      const devices=matches(ports.inputs);
-      if(devices.length!==1)throw Error(devices.length?"Connect one APC40 mkII at a time.":"Plug the APC40 mkII into the Mac and try again.");
-      const device=devices[0];await device.open();if(gen!==midiGeneration)return;
-      access=ports;input=device;const outputs=matches(ports.outputs);
-      if(outputs.length===1){output=outputs[0];$("led").disabled=false;}
-      access.onstatechange=()=>{
-        if(!input||input.state!=="connected"){
-          detach();announce("APC unplugged","Release requested. Reconnect manually when ready.");
-        }
-      };
-      input.onmidimessage=e=>{if(input===device&&gen===midiGeneration)decoder.input(e.data);};
-      $("midi").textContent="Disconnect APC";$("hint").textContent="APC40 mkII connected";
-      announce("APC connected", mode==="linked"?"XT control is active.":"Try a pad or either of the first two track knobs.");
-    }catch(e){announce("APC unavailable",e.message);}
-  };
-  window.addEventListener('pagehide',()=>{detach();if(api)void api.leave();});
+  window.addEventListener("blur",()=>{for(const [op,source] of holders)press(op,false,source);});
+  window.addEventListener('pagehide',()=>{releaseAll();if(api)void api.leave();});
   if(!api){
     $("setup").hidden=true;
   }else{
@@ -231,8 +183,10 @@
       }
     };
     api.listen(e=>{
+      window.MiniStage?.update(e);
+      if(e.state==="linked" && /^m(info|keep|black|white|end)$/.test(e.action||"")) return;
       if(e.state!==mode){
-        supportsBanks=false;stopSim();mode=e.state;live.reset();zone=1;rate=2;holders.clear();decoder.clear();coolUntil=blackUntil=0;
+        supportsBanks=false;stopSim();mode=e.state;live.reset();zone=1;rate=2;holders.clear();coolUntil=blackUntil=0;
         $("status").textContent={idle:"Rehearsal",pairing:"Pairing…",linked:"XT linked"}[mode];
         document.body.classList.toggle('linked',mode==="linked");
         $("setup").textContent=mode==="idle"?"Pair XT":"Disconnect XT";$("pair").hidden=true;
