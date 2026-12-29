@@ -1,8 +1,17 @@
 node_modules/
 dist/
 out/
+out-lighting-preview/
 *.dmg
 *.pkg
 *.app
 *.zip
 *.blockmap
+
+.lighting-build/
+resources/lighting/DJLightingReceiver
+node_modules
+
+/resources/lighting/Install DJ Bridge Fog Burst.xml
+
+/resources/lighting/Install DJ Bridge Early Clean.xml
