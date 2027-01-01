@@ -68,11 +68,12 @@ export function RequestPage() {
   const [allRequests, setAllRequests] = useState<RequestRecord[]>([]);
   const [libraryTracks, setLibraryTracks] = useState<LibraryTrack[] | null>(null);
   const handlingPaypalReturnRef = useRef(false);
+  const refreshPrice = useRef<(() => Promise<void>) | null>(null);
   const isGaslight = eventId === "gaslight-residency" && eventData?.eventId === eventId && eventData.accountMode !== "saas";
   const ladder = isGaslight ? eventData.tipLadder : undefined;
   const ladderClosed = !!ladder && ladder.minimumCents > 50000;
   const tip = Number(tipAmount);
-  const invalidTip = isGaslight && (tip > 500 || Number(tip.toFixed(2)) !== tip
+  const invalidTip = isGaslight && (!Number.isFinite(tip) || tip > 500 || Number(tip.toFixed(2)) !== tip
     || Math.round(tip * 100) < (ladder?.minimumCents ?? 1));
 
   async function createGuestRequest(pendingPayment = false) {
@@ -172,9 +173,16 @@ export function RequestPage() {
       const event = await api.getEvent(eventId).catch(() => null);
       if (current && event && sequence > received) {
         received = sequence;
-        setEventData(event);
+        setEventData(prev => {
+          const before = prev?.tipLadder;
+          const next = event.tipLadder;
+          if (prev?.eventId === event.eventId && before && next && before.night === next.night
+            && before.minimumCents > next.minimumCents) return { ...event, tipLadder: before };
+          return event;
+        });
       }
     };
+    refreshPrice.current = loadEvent;
     void loadEvent();
     void refreshRequests();
     const interval = window.setInterval(() => {
@@ -182,6 +190,7 @@ export function RequestPage() {
     }, 5000);
     return () => {
       current = false;
+      refreshPrice.current = null;
       window.clearInterval(interval);
     };
   }, [eventId, refreshRequests]);
@@ -646,10 +655,11 @@ export function RequestPage() {
                 <input
                   className="mt-1 w-full rounded-md border border-white/25 bg-slate-950/50 px-3 py-2"
                   type="number"
+                  required={!!ladder}
                   min={ladder ? ladder.minimumCents / 100 : 0}
                   max={isGaslight ? 500 : undefined}
                   step="0.01"
-                  placeholder={ladder ? (ladder.minimumCents / 100).toFixed(2) : "0.00"}
+                  placeholder={ladder ? `Enter $${(ladder.minimumCents / 100).toFixed(2)} or more` : "0.00"}
                   value={tipAmount}
                   onChange={(e) => setTipAmount(e.target.value)}
                   disabled={submitting || (isSaasEvent && !STRIPE_ENABLED)}
@@ -769,6 +779,9 @@ export function RequestPage() {
                           if (!isGaslight) setFeedback("Request submitted. Complete your tip in the Venmo window. DJs will verify the payment.");
                         } catch (err) {
                           setFeedback(`Request failed: ${(err as Error).message}`);
+                          // A different DJ may have approved a payment while this form was open.
+                          // Refresh before re-enabling checkout. Never change or resubmit the guest's amount.
+                          if (isGaslight) await refreshPrice.current?.();
                         } finally {
                           setSubmitting(false);
                         }
@@ -886,7 +899,7 @@ export function RequestPage() {
             <div role="status" className="mt-2 text-sm text-amber-200">
               <strong>Request received. Tip not yet verified.</strong>
               {trackedRequest.holidayNight && <p>We’ll review your song after we verify your ${trackedRequest.tipAmount?.toFixed(2)} tip. Your amount stays the same even if the minimum rises.</p>}
-              {eventData.venmoHandle && !!trackedRequest.tipAmount &&
+              {eventData.venmoHandle && !!trackedRequest.tipAmount && trackedRequest.holidayNight === ladder?.night &&
                 sessionStorage.getItem(`venmo-request-${eventId}`) === trackedRequest.requestId && (
                 <p>
                   If Venmo shows your payment went through, don’t pay again. We’ll match it to your request.

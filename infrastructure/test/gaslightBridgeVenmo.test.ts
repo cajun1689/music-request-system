@@ -32,7 +32,7 @@ async function verify(options: {
   });
   const response = await handler({
     headers: { "x-push-token": token }, pathParameters: { eventId },
-    body: JSON.stringify({ requestId, verifyVenmoTipCents: 300, ...options.body }),
+    body: JSON.stringify({ requestId, approveVenmoTipCents: 300, ...options.body }),
   } as never, {} as never, jest.fn()) as { statusCode: number };
   return response.statusCode;
 }
@@ -51,13 +51,13 @@ afterEach(() => {
 
 test.each([{ status: "approved" }, { status: "played" }, { status: "vetoed" },
   { shoutoutApproved: true }, { shoutoutApproved: false }])(
-  "Venmo verification must be separate from moderation %j", async body => {
+  "combined Venmo approval rejects additional changes %j", async body => {
     expect(await verify({ body })).toBe(400);
   },
 );
 
 test.each([99, 50001, 300.5, "300", null])("reject malformed or out-of-bounds cents %j", async cents => {
-  expect(await verify({ body: { verifyVenmoTipCents: cents } })).toBe(400);
+  expect(await verify({ body: { approveVenmoTipCents: cents } })).toBe(400);
   expect(send).not.toHaveBeenCalled();
 });
 
@@ -76,6 +76,7 @@ test.each([{ eventId: "another-residency" }, { accountMode: "saas" },
 test.each([
   { holidayNight: undefined }, { holidayNight: "2026-10-31" }, { tipAmount: 4 },
   { paymentFailureReason: "refunded" }, { status: "vetoed" }, { paymentStatus: "rejected" },
+  { status: "approved" }, { status: "played" }, { paymentStatus: "verified" },
   { paidAt: "2027-01-01T01:15:00Z" }, { songTitle: "" },
   { stripePaymentAttemptId: "stripe-attempt" }, { paymentReference: "paypal-capture" },
 ])("decline an ineligible or changed quote %j", async request => {
@@ -86,4 +87,9 @@ test.each([
 test("the NYE quote cannot be verified after the Casper cutoff", async () => {
   jest.setSystemTime(new Date("2027-01-01T11:00:00Z"));
   expect(await verify()).toBe(403);
+});
+
+test("repeat approval is idempotent, including after a network retry", async () => {
+  expect(await verify({ request: { status: "approved", paymentStatus: "verified", paidAt: "2027-01-01T01:15:00Z" } })).toBe(200);
+  expect(send).toHaveBeenCalledTimes(2);
 });

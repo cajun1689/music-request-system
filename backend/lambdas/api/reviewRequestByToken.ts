@@ -12,7 +12,7 @@ interface ReviewInput {
   requestId: string;
   status?: RequestStatus;
   shoutoutApproved?: boolean;
-  verifyVenmoTipCents?: number;
+  approveVenmoTipCents?: number;
 }
 
 export const handler: APIGatewayProxyHandlerV2 = async (event) => {
@@ -27,10 +27,10 @@ export const handler: APIGatewayProxyHandlerV2 = async (event) => {
   const hasStatus = input.status && ALLOWED_STATUSES.includes(input.status);
   const hasShoutout = typeof input.shoutoutApproved === "boolean";
 
-  const cents = input.verifyVenmoTipCents;
+  const cents = input.approveVenmoTipCents;
   if (cents !== undefined && (!Number.isSafeInteger(cents) || cents < 100 || cents > 50000
-    || Object.keys(input).some(k => k !== "requestId" && k !== "verifyVenmoTipCents"))) {
-    return json(400, { error: "Verify the exact Venmo amount separately from song review." });
+    || Object.keys(input).some(k => k !== "requestId" && k !== "approveVenmoTipCents"))) {
+    return json(400, { error: "Approve a Venmo request with only the request ID and exact amount in cents." });
   }
   if (!hasStatus && !hasShoutout && cents === undefined) {
     return json(400, { error: "status or shoutoutApproved is required" });
@@ -59,26 +59,29 @@ export const handler: APIGatewayProxyHandlerV2 = async (event) => {
     }));
     const request = Item as RequestRecord | undefined;
     const changed = () => json(409, { error: "Request or payment changed. Refresh and check Venmo again." });
-    if (!request || request.holidayNight !== holiday.night || request.status !== "pending"
+    if (!request || request.holidayNight !== holiday.night
       || !request.songTitle?.trim() || request.tipAmount !== cents / 100
       || request.paymentReference || request.stripePaymentAttemptId || request.paymentFailureReason) {
       return changed();
     }
-    if (request.paymentStatus === "verified") return json(200, request);
-    if (request.paymentStatus !== "pending_verification" || request.paidAt) return changed();
+    if (request.paymentStatus === "verified" && request.status === "approved") return json(200, request);
+    if (request.status !== "pending" || request.paymentStatus !== "pending_verification" || request.paidAt) return changed();
     try {
-      // Use the same atomic payment + holiday counter transaction as the dashboard.
+      // The operator checked the Venmo receipt. Confirm it and queue the song
+      // in the same transaction as the price change. Never count a veto or a failed approval.
+      const operator = auth.mode === "device" ? `dj-bridge:${auth.device?.deviceId}` : "dj-bridge:gaslight-venmo";
       const saved = await verifyLadderTip(request, {
         TableName: env.requestsTableName, Key: key,
         ConditionExpression: "#status = :pendingSong AND attribute_not_exists(paymentReference) AND attribute_not_exists(stripePaymentAttemptId) AND attribute_not_exists(paidAt) AND attribute_not_exists(paymentFailureReason)",
-        UpdateExpression: "SET paymentStatus = :paymentStatus, paidAt = :paidAt, paymentVerifiedBy = :paymentVerifiedBy",
+        UpdateExpression: "SET paymentStatus = :paymentStatus, paidAt = :paidAt, paymentVerifiedBy = :operator,"
+          + " #status = :approvedSong, reviewedAt = :paidAt, reviewedBy = :operator",
         ExpressionAttributeNames: { "#status": "status" },
         ExpressionAttributeValues: {
           ":pendingSong": "pending", ":paymentStatus": "verified", ":paidAt": now,
-          ":paymentVerifiedBy": auth.mode === "device" ? `dj-bridge:${auth.device?.deviceId}` : "dj-bridge:gaslight-venmo",
+          ":approvedSong": "approved", ":operator": operator,
         },
       });
-      return json(200, saved);
+      return saved.status === "approved" ? json(200, saved) : changed();
     } catch (error) {
       if (error instanceof LadderConflict) return changed();
       throw error;

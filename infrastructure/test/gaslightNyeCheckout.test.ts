@@ -36,6 +36,7 @@ test("NYE: four $3 quotes preserve $1, verified tips move the floor to $4 then $
   jest.useFakeTimers().setSystemTime(new Date("2027-01-01T02:15:00Z"));
   const songs = new Map<string, RequestRecord>();
   const raises: number[] = [];
+  const approvals: string[] = [];
   const conflict = { name: "TransactionCanceledException", CancellationReasons: [{ Code: "ConditionalCheckFailed" }] };
 
   // Keep one in-memory counter across the guest, Bridge and dashboard handlers. Only successful
@@ -72,7 +73,15 @@ test("NYE: four $3 quotes preserve $1, verified tips move the floor to $4 then $
     expect(payment.ConditionExpression).toContain("#status = :pendingSong");
     expect(payment.ConditionExpression).toContain("paymentStatus = :ladderPending");
     expect(payment.UpdateExpression).toContain("paymentStatus = :paymentStatus");
-    expect(payment.UpdateExpression).not.toContain("#status");
+    const approves = payment.UpdateExpression?.includes("#status");
+    if (approves) {
+      expect(payment.UpdateExpression).toContain("#status = :approvedSong");
+      expect(values[":approvedSong"]).toBe("approved");
+      for (const key of ["paymentReference", "stripePaymentAttemptId", "paidAt", "paymentFailureReason"]) {
+        expect(payment.ConditionExpression).toContain(`attribute_not_exists(${key})`);
+        if (Object.hasOwn(song, key)) throw conflict;
+      }
+    }
     expect(values).toMatchObject({
       ":ladderNight": song.holidayNight, ":ladderQuote": song.tipAmount,
       ":pendingSong": "pending", ":ladderPending": "pending_verification", ":paymentStatus": "verified",
@@ -85,7 +94,11 @@ test("NYE: four $3 quotes preserve $1, verified tips move the floor to $4 then $
       throw conflict;
     }
     if (second.Update) raises.push(cents);
-    songs.set(song.requestId, { ...song, paymentStatus: values[":paymentStatus"] as "verified" });
+    if (approves) approvals.push(song.requestId);
+    songs.set(song.requestId, {
+      ...song, paymentStatus: "verified", status: approves ? "approved" : song.status,
+      paidAt: String(values[":paidAt"]),
+    });
     return {};
   });
 
@@ -95,12 +108,12 @@ test("NYE: four $3 quotes preserve $1, verified tips move the floor to $4 then $
   });
   async function verify(requestId: string) {
     expect(await invoke(review, { paymentStatus: "verified" }, requestId)).toMatchObject({
-      status: 200, data: { requestId, paymentStatus: "verified" },
+      status: 200, data: { requestId, paymentStatus: "verified", status: "pending" },
     });
   }
-  async function verifyInBridge(requestId: string) {
-    expect(await invoke(bridge, { requestId, verifyVenmoTipCents: 300 })).toMatchObject({
-      status: 200, data: { requestId, tipAmount: 3, paymentStatus: "verified", status: "pending" },
+  async function approveInBridge(requestId: string) {
+    expect(await invoke(bridge, { requestId, approveVenmoTipCents: 300 })).toMatchObject({
+      status: 200, data: { requestId, tipAmount: 3, paymentStatus: "verified", status: "approved" },
     });
   }
 
@@ -111,9 +124,11 @@ test("NYE: four $3 quotes preserve $1, verified tips move the floor to $4 then $
   }
   const [one, two, three, four] = [...songs.keys()];
   expect(await minimum()).toBe(100);
-  await verifyInBridge(one);
+  await approveInBridge(one);
   expect(await minimum()).toBe(400);
-  await verify(one); // A repeated click and a different $3 receipt must not add two more steps.
+  await approveInBridge(one); // A repeated click never approves or counts the same payment twice.
+  expect(approvals).toEqual([one]);
+  expect(songs.get(two)).toMatchObject({ status: "pending", paymentStatus: "pending_verification" });
   await verify(two);
   expect(await minimum()).toBe(400);
   expect(await submit("Blue", 3)).toMatchObject({ status: 409, data: { error: expect.stringContaining("$4.00") } });
@@ -125,8 +140,9 @@ test("NYE: four $3 quotes preserve $1, verified tips move the floor to $4 then $
   expect(await minimum()).toBe(400);
   await verify(next.data.requestId);
   expect(await minimum()).toBe(500);
-  await verifyInBridge(three); // The original price stays valid after another guest raises the minimum.
+  await approveInBridge(three); // The original price stays valid after another guest raises the minimum.
   await verify(four);
+  expect(approvals).toEqual([one, three]);
   expect((await submit("Blue", 4)).status).toBe(409);
   expect(raises).toEqual([300, 400]);
   jest.setSystemTime(new Date("2027-01-01T10:59:59.999Z"));
