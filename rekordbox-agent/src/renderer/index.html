@@ -480,6 +480,7 @@
       margin-left: 4px;
     }
     .tip-ladder {
+      white-space: pre-line;
       margin-bottom: 9px;
       padding: 7px 9px;
       background: var(--input-bg);
@@ -491,8 +492,8 @@
     .request-badges { display: flex; gap: 4px; flex-wrap: wrap; margin: 4px 0; }
     .request-badges .request-tip { margin-left: 0; overflow-wrap: anywhere; }
     .request-tip.unverified { background: rgba(245,158,11,.15); color: #fcd882; }
-    .btn-verify-tip { background: #fcd882; color: #351c00; }
-    .btn-verify-tip:hover:not(:disabled) { background: #ffe7ad; }
+    .btn-approve-venmo { background: #fcd882; color: #351c00; }
+    .btn-approve-venmo:hover:not(:disabled) { background: #ffe7ad; }
     .holiday-request .request-actions button { min-height: 28px; }
     .holiday-request .request-info { overflow-wrap: anywhere; }
     @media (max-width: 465px) {
@@ -1907,7 +1908,7 @@
     var requestsCache = [];
     var requestsRefreshTimer = null;
     var requestVersion = 0, statusVersion = 0;
-    var tipLadder = null, verifyingTip = null;
+    var tipLadder = null, approvingVenmo = null;
     var requestsLoaded = false;
 
     function updateTipLadder(status) {
@@ -1921,13 +1922,14 @@
       banner.hidden = !tipLadder;
       banner.textContent = tipLadder ? tipLadder.name + " · " + (tipLadder.minimumCents > 50000
         ? "Closed to new requests"
-        : "New requests from $" + (tipLadder.minimumCents / 100).toFixed(2)) : "";
+        : "New requests from $" + (tipLadder.minimumCents / 100).toFixed(2))
+        + "\nCheck Venmo first. Approve confirms payment and queues the song." : "";
       banner.title = tipLadder ? "Holiday night " + tipLadder.night + ". Earlier quotes keep their original price." : "";
       if (requestsLoaded && previousNight !== (tipLadder && tipLadder.night)) renderRequests(requestsCache);
     }
 
-    function canVerifyTip(req) {
-      return bridge && typeof bridge.verifyVenmoTip === "function" && tipLadder
+    function canApproveVenmo(req) {
+      return bridge && typeof bridge.approveVenmoRequest === "function" && tipLadder
         && req.eventId === "gaslight-residency" && req.holidayNight === tipLadder.night
         && req.status === "pending" && req.paymentStatus === "pending_verification"
         && req.requestId && typeof req.songTitle === "string" && req.songTitle.trim()
@@ -1940,24 +1942,24 @@
       return Promise.all([loadRequests(), loadEventStatus()]);
     }
 
-    async function handleVerifyTip(req) {
-      if (verifyingTip || !requestsCache.includes(req) || !canVerifyTip(req)) return;
-      verifyingTip = req.requestId;
+    async function handleApproveVenmo(req) {
+      if (approvingVenmo || !requestsCache.includes(req) || !canApproveVenmo(req)) return;
+      approvingVenmo = req.requestId;
       renderRequests(requestsCache);
       try {
-        var verified = await bridge.verifyVenmoTip(req.requestId, Math.round(req.tipAmount * 100));
-        if (verified !== true) return;
-        showToast("Tip verified. Review the song separately.", "success");
+        var approved = await bridge.approveVenmoRequest(req.requestId, Math.round(req.tipAmount * 100));
+        if (approved === true) showToast("Payment confirmed and song approved.", "success");
+        else showToast("Approval unconfirmed. Check the queue before trying again.", "error");
         await refreshRequests();
       } catch (err) {
         showToast(/\b403\b/.test(String(err))
           ? "Check the Gaslight Bridge connection and make sure the holiday window is still open."
           : /\b409\b|changed|no longer|already verified/i.test(String(err))
             ? "This request changed. Check its latest status before taking action."
-            : "Couldn’t confirm the tip. Check Venmo and the request status before trying again.", "error", 8000);
+            : "Couldn’t confirm approval. Check Venmo and the queue before trying again.", "error", 8000);
         await refreshRequests();
       } finally {
-        verifyingTip = null;
+        approvingVenmo = null;
         if (requestsLoaded) renderRequests(requestsCache);
       }
     }
@@ -2357,21 +2359,24 @@
         var actions = document.createElement("div");
         actions.className = "request-actions";
 
-        if (canVerifyTip(req)) {
-          var verifyBtn = document.createElement("button");
-          verifyBtn.className = "btn-verify-tip";
-          verifyBtn.textContent = verifyingTip === req.requestId ? "Checking…" : "Verify tip";
-          verifyBtn.title = "Check the song and full quoted amount in Venmo first";
-          verifyBtn.disabled = !!verifyingTip;
-          verifyBtn.addEventListener("click", function() { return handleVerifyTip(req); });
-          actions.appendChild(verifyBtn);
+        if (canApproveVenmo(req)) {
+          var venmoBtn = document.createElement("button");
+          venmoBtn.className = "btn-approve-venmo";
+          venmoBtn.textContent = approvingVenmo === req.requestId ? "Approving…" : "Approve $" + req.tipAmount.toFixed(2);
+          venmoBtn.title = "Check the song and full quoted amount in Venmo first";
+          venmoBtn.disabled = !!approvingVenmo;
+          venmoBtn.addEventListener("click", function(event) {
+            if (event && event.detail > 1) return;
+            return handleApproveVenmo(req);
+          });
+          actions.appendChild(venmoBtn);
         } else if (!needsTip) {
           var pending = currentRequestTab === "pending";
           var reviewBtn = document.createElement("button");
           reviewBtn.className = pending ? "btn-approve" : "btn-played";
           reviewBtn.textContent = pending ? (req.holidayNight ? "Approve" : "✓") : "Played";
           reviewBtn.title = pending ? "Approve" : "Mark as played";
-          reviewBtn.disabled = verifyingTip === req.requestId;
+          reviewBtn.disabled = approvingVenmo === req.requestId;
           reviewBtn.addEventListener("click", function() { handleReview(req.requestId, pending ? "approved" : "played", item); });
           actions.appendChild(reviewBtn);
         }
@@ -2379,7 +2384,7 @@
         vetoBtn.className = "btn-veto";
         vetoBtn.textContent = currentRequestTab === "pending" && !req.holidayNight ? "✗" : "Veto";
         vetoBtn.title = "Veto";
-        vetoBtn.disabled = verifyingTip === req.requestId;
+        vetoBtn.disabled = approvingVenmo === req.requestId;
         vetoBtn.addEventListener("click", function() { handleReview(req.requestId, "vetoed", item); });
         actions.appendChild(vetoBtn);
         item.appendChild(actions);

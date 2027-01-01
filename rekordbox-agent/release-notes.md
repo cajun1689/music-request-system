@@ -1,11 +1,7 @@
 ## Gaslight holiday requests
 
-The Requests panel shows the current minimum for new songs and marks unverified tips in amber.
+Check the song and amount on your phone in Venmo. In **Requests**, click **Approve $3.00** for a matching $3 receipt. One click confirms payment and puts that song in the approved queue. Only use each payment once.
 
-1. Choose **Verify tip** and match the song and exact amount to a separate incoming payment in Venmo.
-2. Select **Confirm received** only after you see the payment. Cancel leaves the request untouched.
-3. Choose **Approve** separately when you want to queue the song.
+The panel shows the current minimum for new requests. It starts at $1 and stays $1 above the highest verified tip. A $3 approval raises it to $4 if that’s the highest payment so far. Approving another existing $3 request leaves it at $4.
 
-The next minimum is $1 above the highest verified tip. A verified $3 payment sets a $4 minimum if it is the highest so far. Requests already submitted keep their quoted amounts, even when another DJ raises the minimum.
-
-The queue refreshes after verification. Stale requests now show a short message and refresh instead of displaying the internal error.
+New requests must meet the current minimum. Already submitted requests keep their quoted price. Vetoing a request leaves the minimum unchanged.

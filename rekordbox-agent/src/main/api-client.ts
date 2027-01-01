@@ -362,10 +362,9 @@ export async function fetchRequests(statusFilter?: string): Promise<RequestItem[
 }
 
 // Confirm against the current queue, never against a song title supplied by the renderer.
-export async function verifyVenmoTip(
+export async function approveVenmoRequest(
   requestId: string,
   cents: number,
-  confirm: (item: RequestItem) => Promise<boolean>,
 ): Promise<boolean> {
   const config = getConfig();
   const baseUrl = getApiBaseUrl();
@@ -382,7 +381,6 @@ export async function verifyVenmoTip(
     || row.stripePaymentAttemptId || row.paymentFailureReason || row.paidAt) {
     throw new Error("Request or payment changed (409).");
   }
-  if (!await confirm(row)) return false;
   const current = getConfig();
   if (baseUrl !== getApiBaseUrl() || getEffectiveEventId(current) !== GASLIGHT || !hasBridgeCredential(current)) {
     throw new Error("Gaslight connection changed (403).");
@@ -390,13 +388,13 @@ export async function verifyVenmoTip(
   const response = await electronFetch(`${baseUrl}/events/${GASLIGHT}/review-request`, {
     method: "POST",
     headers: { "Content-Type": "application/json", ...getBridgeAuthHeaders(current) },
-    body: JSON.stringify({ requestId, verifyVenmoTipCents: cents }),
+    body: JSON.stringify({ requestId, approveVenmoTipCents: cents }),
   });
-  if (!response.ok) throw new Error(`Venmo confirmation failed (${response.status}).`);
+  if (!response.ok) throw new Error(`Venmo approval failed (${response.status}).`);
   const saved = (await response.json()) as RequestItem;
   if (saved.requestId !== requestId || saved.eventId !== GASLIGHT || saved.holidayNight !== row.holidayNight
-    || saved.tipAmount !== row.tipAmount || saved.paymentStatus !== "verified") {
-    throw new Error("Verify the payment status after refreshing (409).");
+    || saved.tipAmount !== row.tipAmount || saved.paymentStatus !== "verified" || saved.status !== "approved") {
+    throw new Error("Check the song and payment after refreshing (409).");
   }
   return true;
 }

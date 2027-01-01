@@ -46,7 +46,7 @@ function panel() {
   const bridge = {
     async fetchRequests() { calls.push('requests'); return [quote]; },
     async fetchEventStatus() { calls.push('status'); return event; },
-    async verifyVenmoTip(...args) { calls.push(args); return false; },
+    async approveVenmoRequest(...args) { calls.push(args); return false; },
   };
   const context = {
     bridge, el, document: { createElement: node, querySelectorAll: () => [] },
@@ -63,17 +63,18 @@ test('initial load in either order renders current votes and the original quote 
   for (const first of ['loadRequests', 'loadEventStatus']) {
     const ui = panel();
     await ui.context[first]();
-    assert.equal(ui.items('btn-verify-tip').length, 0);
+    assert.equal(ui.items('btn-approve-venmo').length, 0);
     await ui.context[first === 'loadRequests' ? 'loadEventStatus' : 'loadRequests']();
     assert.equal(ui.el('genre-total').textContent, '5 votes');
     assert.match(ui.el('tip-ladder').textContent, /New Year’s Eve.*\$5\.50/);
     assert.match(ui.items('request-tip unverified')[0].textContent, /\$3\.25 unverified/);
-    assert.deepEqual(ui.items('button').map(b => b.textContent), ['Verify tip', 'Veto']);
+    assert.match(ui.el('tip-ladder').textContent, /Check Venmo first. Approve confirms payment and queues the song./);
+    assert.deepEqual(ui.items('button').map(b => b.textContent), ['Approve $3.25', 'Veto']);
     assert.deepEqual(ui.calls.sort(), ['requests', 'status']);
   }
 });
 
-test('only the matching Gaslight song can be verified, regular approval stays available', async () => {
+test('only matching requests get combined Venmo approval, verified and regular songs still get ordinary approval', async () => {
   const ui = panel();
   await ui.context.loadEventStatus();
   for (const diff of [
@@ -87,6 +88,9 @@ test('only the matching Gaslight song can be verified, regular approval stays av
   }
   ui.context.renderRequests([{ ...quote, holidayNight: undefined }]);
   assert.equal(ui.items('btn-approve').length, 1);
+  ui.context.renderRequests([{ ...quote, paymentStatus: 'verified' }]);
+  assert.deepEqual(ui.items('button').map(b => b.textContent), ['Approve', 'Veto']);
+  assert.equal(ui.items('btn-approve-venmo').length, 0);
   ui.context.currentRequestTab = 'approved';
   ui.context.renderRequests([{ ...quote, status: 'approved' }]);
   assert.deepEqual(ui.items('button').map(b => b.textContent), ['Veto']);
@@ -94,60 +98,69 @@ test('only the matching Gaslight song can be verified, regular approval stays av
   assert.equal(ui.items('btn-played').length, 1);
 });
 
-test('cancel and re-render during native confirmation cannot create another action', async () => {
+test('double clicks and refresh during approval cannot submit twice and false does not indicate success', async () => {
   const ui = panel();
   await ui.context.refreshRequests();
   const choice = deferred();
-  ui.bridge.verifyVenmoTip = (...args) => { ui.calls.push(args); return choice.promise; };
-  const old = ui.items('btn-verify-tip')[0];
+  ui.bridge.approveVenmoRequest = (...args) => { ui.calls.push(args); return choice.promise; };
+  const old = ui.items('btn-approve-venmo')[0];
   const wait = old.click();
   await old.click();
+  assert.equal(ui.items('btn-approve-venmo')[0].textContent, 'Approving…');
   ui.context.renderRequests([quote]);
   assert.ok(ui.items('button').every(b => b.disabled));
-  await ui.items('btn-verify-tip')[0].click();
+  await ui.items('btn-approve-venmo')[0].click();
   choice.resolve(false);
   await wait;
-  assert.deepEqual(ui.calls, ['requests', 'status', [quote.requestId, 325]]);
-  assert.equal(ui.toasts.length, 0);
-  assert.equal(ui.items('btn-verify-tip')[0].disabled, false);
+  assert.deepEqual(ui.calls, ['requests', 'status', [quote.requestId, 325], 'requests', 'status']);
+  assert.match(ui.toasts[0], /unconfirmed/);
+  assert.equal(ui.items('btn-approve-venmo')[0].disabled, false);
 });
 
-test('success and manual refresh update both queue and ladder without approving the song', async () => {
+test('one click confirms payment and queues the exact song, refreshing both queue and ladder', async () => {
   const ui = panel();
   await ui.refresh();
-  ui.bridge.verifyVenmoTip = async (...args) => { ui.calls.push(args); return true; };
+  ui.bridge.approveVenmoRequest = async (...args) => { ui.calls.push(args); return true; };
   ui.bridge.fetchRequests = async () => {
     ui.calls.push('requests');
-    return [{ ...quote, paymentStatus: 'verified' }];
+    return [{ ...quote, status: 'approved', paymentStatus: 'verified' }];
   };
   ui.bridge.fetchEventStatus = async () => {
     ui.calls.push('status');
     return { ...event, tipLadder: { ...event.tipLadder, minimumCents: 600 } };
   };
-  await ui.items('btn-verify-tip')[0].click();
+  const button = ui.items('btn-approve-venmo')[0];
+  await button.click();
+  await button.click({ detail: 2 });
+  await button.click();
   assert.deepEqual(ui.calls, ['requests', 'status', [quote.requestId, 325], 'requests', 'status']);
+  assert.equal(ui.toasts.at(-1), 'Payment confirmed and song approved.');
   assert.match(ui.el('tip-ladder').textContent, /\$6\.00/);
+  assert.equal(ui.el('tab-pending').textContent, 'Pending (0)');
+  assert.equal(ui.el('tab-approved').textContent, 'Approved (1)');
+  assert.equal(ui.items('btn-approve-venmo').length, 0);
+  ui.context.currentRequestTab = 'approved';
+  ui.context.renderRequests(ui.context.requestsCache);
   assert.equal(ui.items('request-tip verified').length, 1);
-  assert.equal(ui.items('btn-approve').length, 1);
-  assert.equal(ui.items('btn-verify-tip').length, 0);
+  assert.equal(ui.items('btn-played').length, 1);
 });
 
 test('stale 409 and permission errors refresh both sources and never expose raw IPC errors', async () => {
   for (const code of [409, 403, 500]) {
     const ui = panel();
     await ui.context.refreshRequests();
-    ui.bridge.verifyVenmoTip = async () => { throw new Error('Error invoking remote method secret ' + code); };
+    ui.bridge.approveVenmoRequest = async () => { throw new Error('Error invoking remote method secret ' + code); };
     ui.bridge.fetchEventStatus = async () => { ui.calls.push('status'); return { genreVotes: {} }; };
-    await ui.items('btn-verify-tip')[0].click();
+    await ui.items('btn-approve-venmo')[0].click();
     assert.deepEqual(ui.calls, ['requests', 'status', 'requests', 'status']);
-    assert.equal(ui.items('btn-verify-tip').length, 0);
+    assert.equal(ui.items('btn-approve-venmo').length, 0);
     assert.ok(ui.el('tip-ladder').hidden);
     assert.match(ui.toasts[0], code === 409 ? /changed/ : code === 403 ? /connection/ : /Venmo/);
     assert.doesNotMatch(ui.toasts[0], /secret|remote method|[45]\d\d/);
   }
 });
 
-test('late queue and status responses cannot restore stale verification controls', async () => {
+test('late queue and status responses cannot restore stale payment controls', async () => {
   const ui = panel();
   const rows = deferred(), status = deferred();
   ui.bridge.fetchRequests = () => rows.promise;
