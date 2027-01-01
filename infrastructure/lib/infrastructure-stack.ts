@@ -617,6 +617,11 @@ export class InfrastructureStack extends Stack {
     eventsTable.grantReadWriteData(pingSourceFn);
     eventsTable.grantReadData(reviewRequestByTokenFn);
     requestsTable.grantReadWriteData(reviewRequestByTokenFn);
+    reviewRequestByTokenFn.addToRolePolicy(new iam.PolicyStatement({
+      actions: ["dynamodb:UpdateItem", "dynamodb:ConditionCheckItem"],
+      resources: [usageCountersTable.tableArn],
+      conditions: { "ForAllValues:StringEquals": { "dynamodb:LeadingKeys": ["gaslight-residency"] } },
+    }));
     eventsTable.grantReadWriteData(toggleFireSaleByTokenFn);
     eventsTable.grantReadWriteData(submitGenreVoteFn);
     eventsTable.grantReadWriteData(resetGenreVotesFn);
