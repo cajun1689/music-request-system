@@ -1,11 +1,11 @@
-## Gaslight Live FX · Original APC Mini
+## Gaslight holiday requests
 
-Open **Live FX** and choose **Check APC Mini**. Pair the XT from **APC Stage → Pair Mac** after Club Night starts. Wait for **Bottom corners live** before using the pads.
+The Requests panel shows the current minimum for new songs and marks unverified tips in amber.
 
-- Hold the **bottom-left corner** for steady white with the movers still. Release to return to the running look. The limit is 60 seconds.
-- Hold the **bottom-right corner** for blackout. Release to return. The limit is four seconds.
-- Use one corner at a time. The updated booth show releases a hold if communication stops.
+1. Choose **Verify tip** and match the song and exact amount to a separate incoming payment in Venmo.
+2. Select **Confirm received** only after you see the payment. Cancel leaves the request untouched.
+3. Choose **Approve** separately when you want to queue the song.
 
-The top three pads are input indicators only. They cannot fire CO₂. The Mini replaces the optional stage APC40 connection. The booth APC40 and the on-screen scene controls remain available.
+The next minimum is $1 above the highest verified tip. A verified $3 payment sets a $4 minimum if it is the highest so far. Requests already submitted keep their quoted amounts, even when another DJ raises the minimum.
 
-The corner controls require the updated Gaslight Club show. Updating DJ Bridge leaves the booth files unchanged.
+The queue refreshes after verification. Stale requests now show a short message and refresh instead of displaying the internal error.

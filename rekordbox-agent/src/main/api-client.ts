@@ -188,7 +188,10 @@ export interface GenreVotesData {
 export interface EventStatusData {
   genreVotes: GenreVotesData;
   fireSaleActive: boolean;
+  tipLadder?: { night: string; name: string; minimumCents: number };
 }
+
+const GASLIGHT = "gaslight-residency";
 
 export async function fetchEventStatus(): Promise<EventStatusData> {
   const config = getConfig();
@@ -203,6 +206,7 @@ export async function fetchEventStatus(): Promise<EventStatusData> {
   const baseUrl = getApiBaseUrl();
   const url = `${baseUrl}/events/${encodeURIComponent(eventId)}`;
   const response = await electronFetch(url, {
+    cache: "no-store",
     headers: getBridgeAuthHeaders(config),
   });
   if (!response.ok) {
@@ -212,6 +216,7 @@ export async function fetchEventStatus(): Promise<EventStatusData> {
     genreVotes?: { hip_hop?: number; country?: number; edm?: number; alternative_rock?: number };
     genreVotesTotal?: number;
     fireSaleActive?: boolean;
+    tipLadder?: EventStatusData["tipLadder"];
   };
   const v = data.genreVotes ?? {};
   const votes: GenreVotesData = {
@@ -225,6 +230,9 @@ export async function fetchEventStatus(): Promise<EventStatusData> {
   return {
     genreVotes: votes,
     fireSaleActive: Boolean(data.fireSaleActive),
+    tipLadder: eventId === GASLIGHT && data.tipLadder?.night
+      && Number.isSafeInteger(data.tipLadder.minimumCents) && data.tipLadder.minimumCents >= 100
+      ? data.tipLadder : undefined,
   };
 }
 
@@ -318,6 +326,11 @@ export interface RequestItem {
   shoutoutFlagReason?: string;
   status: string;
   paymentStatus?: string;
+  holidayNight?: string;
+  paymentReference?: string;
+  stripePaymentAttemptId?: string;
+  paymentFailureReason?: string;
+  paidAt?: string;
   tipAmount?: number;
   genre?: string;
   genreLabel?: string;
@@ -339,12 +352,53 @@ export async function fetchRequests(statusFilter?: string): Promise<RequestItem[
   }
 
   const response = await electronFetch(url, {
+    cache: "no-store",
     headers: getBridgeAuthHeaders(config),
   });
   if (!response.ok) {
     throw new Error(`Failed to fetch requests (${response.status})`);
   }
   return (await response.json()) as RequestItem[];
+}
+
+// Confirm against the current queue, never against a song title supplied by the renderer.
+export async function verifyVenmoTip(
+  requestId: string,
+  cents: number,
+  confirm: (item: RequestItem) => Promise<boolean>,
+): Promise<boolean> {
+  const config = getConfig();
+  const baseUrl = getApiBaseUrl();
+  if (getEffectiveEventId(config) !== GASLIGHT || !hasBridgeCredential(config)) {
+    throw new Error("Gaslight Bridge credentials required (403).");
+  }
+  if (typeof requestId !== "string" || !requestId.trim() || !Number.isSafeInteger(cents)
+    || cents < 100 || cents > 50000) throw new Error("Invalid quote (409).");
+  const [status, pending] = await Promise.all([fetchEventStatus(), fetchRequests("pending")]);
+  const row = pending.find(item => item.requestId === requestId);
+  if (!row || row.eventId !== GASLIGHT || !status.tipLadder || row.holidayNight !== status.tipLadder.night
+    || row.status !== "pending" || row.paymentStatus !== "pending_verification"
+    || !row.songTitle?.trim() || row.tipAmount !== cents / 100 || row.paymentReference
+    || row.stripePaymentAttemptId || row.paymentFailureReason || row.paidAt) {
+    throw new Error("Request or payment changed (409).");
+  }
+  if (!await confirm(row)) return false;
+  const current = getConfig();
+  if (baseUrl !== getApiBaseUrl() || getEffectiveEventId(current) !== GASLIGHT || !hasBridgeCredential(current)) {
+    throw new Error("Gaslight connection changed (403).");
+  }
+  const response = await electronFetch(`${baseUrl}/events/${GASLIGHT}/review-request`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", ...getBridgeAuthHeaders(current) },
+    body: JSON.stringify({ requestId, verifyVenmoTipCents: cents }),
+  });
+  if (!response.ok) throw new Error(`Venmo confirmation failed (${response.status}).`);
+  const saved = (await response.json()) as RequestItem;
+  if (saved.requestId !== requestId || saved.eventId !== GASLIGHT || saved.holidayNight !== row.holidayNight
+    || saved.tipAmount !== row.tipAmount || saved.paymentStatus !== "verified") {
+    throw new Error("Verify the payment status after refreshing (409).");
+  }
+  return true;
 }
 
 export async function reviewRequest(

@@ -64,6 +64,7 @@ try {
     syncLibrary: function () { return ipcRenderer.invoke("sync-library"); },
     fetchRequests: function (statusFilter) { return ipcRenderer.invoke("fetch-requests", statusFilter); },
     reviewRequest: function (requestId, status) { return ipcRenderer.invoke("review-request", requestId, status); },
+    verifyVenmoTip: function (requestId, cents) { return ipcRenderer.invoke("verify-venmo-tip", requestId, cents); },
     approveShoutout: function (requestId, approved, autoStatus) { return ipcRenderer.invoke("approve-shoutout", requestId, approved, autoStatus); },
     fetchGenreVotes: function () { return ipcRenderer.invoke("fetch-genre-votes"); },
     fetchEventStatus: function () { return ipcRenderer.invoke("fetch-event-status"); },

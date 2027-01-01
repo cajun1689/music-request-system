@@ -326,6 +326,7 @@
     }
 
     .toast {
+      overflow-wrap: anywhere;
       position: fixed;
       bottom: 16px;
       left: 16px;
@@ -347,17 +348,17 @@
       transform: translateY(0);
     }
     .toast.success {
-      background: rgba(34,197,94,0.15);
+      background: #123326;
       border: 1px solid rgba(34,197,94,0.3);
       color: var(--green);
     }
     .toast.error {
-      background: rgba(239,68,68,0.15);
+      background: #40232e;
       border: 1px solid rgba(239,68,68,0.3);
       color: #fca5a5;
     }
     .toast.info {
-      background: rgba(59,130,246,0.15);
+      background: #152c4d;
       border: 1px solid rgba(59,130,246,0.3);
       color: var(--accent);
     }
@@ -477,6 +478,28 @@
       padding: 1px 5px;
       border-radius: 3px;
       margin-left: 4px;
+    }
+    .tip-ladder {
+      margin-bottom: 9px;
+      padding: 7px 9px;
+      background: var(--input-bg);
+      color: #fcd882;
+      border-left: 2px solid var(--yellow);
+      font-size: 11px;
+      overflow-wrap: anywhere;
+    }
+    .request-badges { display: flex; gap: 4px; flex-wrap: wrap; margin: 4px 0; }
+    .request-badges .request-tip { margin-left: 0; overflow-wrap: anywhere; }
+    .request-tip.unverified { background: rgba(245,158,11,.15); color: #fcd882; }
+    .btn-verify-tip { background: #fcd882; color: #351c00; }
+    .btn-verify-tip:hover:not(:disabled) { background: #ffe7ad; }
+    .holiday-request .request-actions button { min-height: 28px; }
+    .holiday-request .request-info { overflow-wrap: anywhere; }
+    @media (max-width: 465px) {
+      .holiday-request { display: block; }
+      .holiday-request .request-actions { margin-top: 6px; }
+      .holiday-request .request-actions button { flex: 1; }
+      .holiday-request .request-song, .holiday-request .request-artist { white-space: normal; }
     }
     .empty-state {
       text-align: center;
@@ -748,6 +771,7 @@
         <span class="card-title">Requests</span>
         <span class="panel-count" id="requests-count"></span>
       </summary>
+      <div id="tip-ladder" class="tip-ladder" role="status" hidden></div>
       <div class="tab-bar">
         <button class="active" id="tab-pending" data-tab="pending">Pending (0)</button>
         <button id="tab-approved" data-tab="approved">Approved (0)</button>
@@ -1198,7 +1222,7 @@
     if (bridge) bridge.onStatusUpdate(updateUI);
     if (bridge && bridge.onRequestsUpdated) {
       bridge.onRequestsUpdated(function () {
-        try { loadRequests && loadRequests(); } catch (e) { /* renderer not ready */ }
+        try { refreshRequests(); } catch (e) { /* renderer not ready */ }
       });
     }
 
@@ -1411,8 +1435,7 @@
         el("pairing-code").value = "";
         updatePairingUI(await bridge.getConfig());
         showToast("Paired with " + result.organizationName + " · " + result.eventName, "success", 7000);
-        loadRequests();
-        loadEventStatus();
+        refreshRequests();
       } catch (err) {
         showToast("Pairing failed: " + (err.message || err), "error", 8000);
       } finally {
@@ -1446,8 +1469,7 @@
             "success"
           );
         }
-        loadRequests();
-        loadEventStatus();
+        refreshRequests();
       } catch (err) {
         showToast("Could not clear pairing: " + (err.message || err), "error", 8000);
       } finally {
@@ -1504,6 +1526,7 @@
           showKontrolConfirmSec: Math.max(3, Math.min(30, parseInt(el("cfg-showkontrol-confirm").value, 10) || 10)),
           showKontrolSourceId: showKontrolSourceId,
         });
+        refreshRequests();
         showToast("Configuration saved ✓", "success");
       } catch (err) {
         showToast("Save failed: " + (err.message || err), "error", 8000);
@@ -1883,6 +1906,61 @@
     var currentRequestTab = "pending";
     var requestsCache = [];
     var requestsRefreshTimer = null;
+    var requestVersion = 0, statusVersion = 0;
+    var tipLadder = null, verifyingTip = null;
+    var requestsLoaded = false;
+
+    function updateTipLadder(status) {
+      var ladder = status && status.tipLadder;
+      var previousNight = tipLadder && tipLadder.night;
+      tipLadder = ladder && (!status.eventId || status.eventId === "gaslight-residency")
+        && typeof ladder.name === "string" && ladder.name.trim()
+        && /^\d{4}-\d{2}-\d{2}$/.test(ladder.night)
+        && Number.isSafeInteger(ladder.minimumCents) && ladder.minimumCents >= 100 ? ladder : null;
+      var banner = el("tip-ladder");
+      banner.hidden = !tipLadder;
+      banner.textContent = tipLadder ? tipLadder.name + " · " + (tipLadder.minimumCents > 50000
+        ? "Closed to new requests"
+        : "New requests from $" + (tipLadder.minimumCents / 100).toFixed(2)) : "";
+      banner.title = tipLadder ? "Holiday night " + tipLadder.night + ". Earlier quotes keep their original price." : "";
+      if (requestsLoaded && previousNight !== (tipLadder && tipLadder.night)) renderRequests(requestsCache);
+    }
+
+    function canVerifyTip(req) {
+      return bridge && typeof bridge.verifyVenmoTip === "function" && tipLadder
+        && req.eventId === "gaslight-residency" && req.holidayNight === tipLadder.night
+        && req.status === "pending" && req.paymentStatus === "pending_verification"
+        && req.requestId && typeof req.songTitle === "string" && req.songTitle.trim()
+        && !req.paymentReference && !req.stripePaymentAttemptId && !req.paidAt && !req.paymentFailureReason
+        && Number.isFinite(req.tipAmount) && req.tipAmount >= 1 && req.tipAmount <= 500
+        && Math.round(req.tipAmount * 100) / 100 === req.tipAmount;
+    }
+
+    function refreshRequests() {
+      return Promise.all([loadRequests(), loadEventStatus()]);
+    }
+
+    async function handleVerifyTip(req) {
+      if (verifyingTip || !requestsCache.includes(req) || !canVerifyTip(req)) return;
+      verifyingTip = req.requestId;
+      renderRequests(requestsCache);
+      try {
+        var verified = await bridge.verifyVenmoTip(req.requestId, Math.round(req.tipAmount * 100));
+        if (verified !== true) return;
+        showToast("Tip verified. Review the song separately.", "success");
+        await refreshRequests();
+      } catch (err) {
+        showToast(/\b403\b/.test(String(err))
+          ? "Check the Gaslight Bridge connection and make sure the holiday window is still open."
+          : /\b409\b|changed|no longer|already verified/i.test(String(err))
+            ? "This request changed. Check its latest status before taking action."
+            : "Couldn’t confirm the tip. Check Venmo and the request status before trying again.", "error", 8000);
+        await refreshRequests();
+      } finally {
+        verifyingTip = null;
+        if (requestsLoaded) renderRequests(requestsCache);
+      }
+    }
 
     function isShoutoutOnly(r) { return !r.songTitle && !!r.shoutout; }
 
@@ -2113,6 +2191,8 @@
         var item = document.createElement("div");
         item.className = "request-item";
 
+        var needsTip = req.holidayNight && req.paymentStatus !== "verified";
+        if (req.holidayNight) item.className += " holiday-request";
         var info = document.createElement("div");
         info.className = "request-info";
         var searchText = requestSearchText(req);
@@ -2130,11 +2210,14 @@
         song.className = "request-song";
         song.textContent = reqIsShoutout ? "Shoutout" : (req.songTitle || "Unknown Song");
         if (reqIsShoutout) song.style.color = "#c4b5fd";
-        if (req.tipAmount && req.tipAmount > 0) {
+        var badges = document.createElement("div");
+        badges.className = "request-badges";
+        if (Number.isFinite(req.tipAmount) && req.tipAmount > 0) {
           var tip = document.createElement("span");
-          tip.className = "request-tip";
-          tip.textContent = "$" + req.tipAmount.toFixed(2);
-          song.appendChild(tip);
+          var paid = isPaidRequest(req);
+          tip.className = "request-tip " + (paid ? "verified" : "unverified");
+          tip.textContent = "$" + req.tipAmount.toFixed(2) + (paid ? " verified" : " unverified");
+          badges.appendChild(tip);
         }
         var genreLabel = requestGenreLabel(req);
         var genrePill = document.createElement("span");
@@ -2143,7 +2226,7 @@
         genrePill.style.background = genreColors.bg;
         genrePill.style.color = genreColors.color;
         genrePill.textContent = genreLabel;
-        song.appendChild(genrePill);
+        (badges.childElementCount ? badges : song).appendChild(genrePill);
 
         var artist = document.createElement("div");
         artist.className = "request-artist";
@@ -2159,6 +2242,7 @@
 
         info.appendChild(song);
         info.appendChild(artist);
+        if (badges.childElementCount) info.appendChild(badges);
         info.appendChild(meta);
 
         if (req.message && String(req.message).trim()) {
@@ -2273,36 +2357,31 @@
         var actions = document.createElement("div");
         actions.className = "request-actions";
 
-        if (currentRequestTab === "pending") {
-          var approveBtn = document.createElement("button");
-          approveBtn.className = "btn-approve";
-          approveBtn.textContent = "✓";
-          approveBtn.title = "Approve";
-          approveBtn.addEventListener("click", function() { handleReview(req.requestId, "approved", item); });
-
-          var vetoBtn = document.createElement("button");
-          vetoBtn.className = "btn-veto";
-          vetoBtn.textContent = "✗";
-          vetoBtn.title = "Veto";
-          vetoBtn.addEventListener("click", function() { handleReview(req.requestId, "vetoed", item); });
-
-          actions.appendChild(approveBtn);
-          actions.appendChild(vetoBtn);
-        } else if (currentRequestTab === "approved") {
-          var playedBtn = document.createElement("button");
-          playedBtn.className = "btn-played";
-          playedBtn.textContent = "Played";
-          playedBtn.title = "Mark as played";
-          playedBtn.addEventListener("click", function() { handleReview(req.requestId, "played", item); });
-          actions.appendChild(playedBtn);
-
-          var vetoBtn2 = document.createElement("button");
-          vetoBtn2.className = "btn-veto";
-          vetoBtn2.textContent = "Veto";
-          vetoBtn2.addEventListener("click", function() { handleReview(req.requestId, "vetoed", item); });
-          actions.appendChild(vetoBtn2);
+        if (canVerifyTip(req)) {
+          var verifyBtn = document.createElement("button");
+          verifyBtn.className = "btn-verify-tip";
+          verifyBtn.textContent = verifyingTip === req.requestId ? "Checking…" : "Verify tip";
+          verifyBtn.title = "Check the song and full quoted amount in Venmo first";
+          verifyBtn.disabled = !!verifyingTip;
+          verifyBtn.addEventListener("click", function() { return handleVerifyTip(req); });
+          actions.appendChild(verifyBtn);
+        } else if (!needsTip) {
+          var pending = currentRequestTab === "pending";
+          var reviewBtn = document.createElement("button");
+          reviewBtn.className = pending ? "btn-approve" : "btn-played";
+          reviewBtn.textContent = pending ? (req.holidayNight ? "Approve" : "✓") : "Played";
+          reviewBtn.title = pending ? "Approve" : "Mark as played";
+          reviewBtn.disabled = verifyingTip === req.requestId;
+          reviewBtn.addEventListener("click", function() { handleReview(req.requestId, pending ? "approved" : "played", item); });
+          actions.appendChild(reviewBtn);
         }
-
+        var vetoBtn = document.createElement("button");
+        vetoBtn.className = "btn-veto";
+        vetoBtn.textContent = currentRequestTab === "pending" && !req.holidayNight ? "✗" : "Veto";
+        vetoBtn.title = "Veto";
+        vetoBtn.disabled = verifyingTip === req.requestId;
+        vetoBtn.addEventListener("click", function() { handleReview(req.requestId, "vetoed", item); });
+        actions.appendChild(vetoBtn);
         item.appendChild(actions);
         list.appendChild(item);
       });
@@ -2343,20 +2422,29 @@
         setTimeout(function() { loadRequests(); }, 500);
       } catch (err) {
         btns.forEach(function(b) { b.disabled = false; });
-        showToast("Review failed: " + (err.message || err), "error", 8000);
+        showToast("Couldn’t update this request. Check the latest queue before trying again.", "error", 8000);
+        await refreshRequests();
       }
     }
 
     async function loadRequests() {
-      if (!bridge || !bridge.fetchRequests) return;
+      if (!bridge || !bridge.fetchRequests) return false;
+      var version = ++requestVersion;
       try {
         var requests = await bridge.fetchRequests();
+        if (version !== requestVersion) return;
         requestsCache = requests || [];
+        requestsLoaded = true;
         renderRequests(requestsCache);
-      } catch (err) {
-        var errMsg = err && err.message ? err.message : String(err);
-        el("requests-list").innerHTML = '<div class="empty-state" style="color:#fca5a5;">Failed to load requests: ' + errMsg + '</div>';
-        logActivity("Failed to load requests: " + errMsg, "error");
+        return true;
+      } catch {
+        if (version !== requestVersion) return;
+        requestsLoaded = false;
+        requestsCache = [];
+        updateTabCounts([]);
+        el("requests-count").textContent = "Unavailable";
+        el("requests-list").innerHTML = '<div class="empty-state" style="color:#fca5a5;">Couldn’t load requests. Try Refresh.</div>';
+        return false;
       }
     }
 
@@ -2374,8 +2462,9 @@
         var btn = el("btn-refresh-requests");
         btn.disabled = true;
         btn.textContent = "Loading…";
-        loadRequests().then(function() {
-          showToast("Requests refreshed", "success");
+        return refreshRequests().then(function(results) {
+          if (results.includes(false)) showToast("Couldn’t refresh all request details. Try again.", "error");
+          else if (results.every(Boolean)) showToast("Requests refreshed", "success");
         }).finally(function() {
           btn.disabled = false;
           btn.textContent = "Refresh";
@@ -2383,8 +2472,7 @@
       });
 
       requestsRefreshTimer = setInterval(function() {
-        loadRequests();
-        loadEventStatus();
+        refreshRequests();
       }, 15000);
     }
 
@@ -2485,19 +2573,28 @@
     }
 
     async function loadEventStatus() {
-      if (!bridge) return;
+      if (!bridge) return false;
+      var version = ++statusVersion;
       try {
         if (bridge.fetchEventStatus) {
           var status = await bridge.fetchEventStatus();
-          renderGenreVotes(status.genreVotes);
+          if (version !== statusVersion) return;
+          updateTipLadder(status);
+          renderGenreVotes(status.genreVotes || {});
           fireSaleIsActive = status.fireSaleActive;
           updateFireSaleBadge();
         } else if (bridge.fetchGenreVotes) {
           var data = await bridge.fetchGenreVotes();
+          if (version !== statusVersion) return;
           renderGenreVotes(data);
         }
-      } catch (err) {
+        return true;
+      } catch {
+        if (version !== statusVersion) return;
+        updateTipLadder(null);
+        el("genre-total").textContent = "";
         el("genre-bars").innerHTML = '<div class="empty-state" style="color:#fca5a5;">Failed to load votes</div>';
+        return false;
       }
     }
 
@@ -2518,8 +2615,7 @@
       });
       loadConfig();
       loadStatus();
-      loadRequests();
-      loadEventStatus();
+      refreshRequests();
     }
   })();
   </script>

@@ -60,6 +60,7 @@ import {
   toggleFireSale,
   pushTrack,
   reviewRequest,
+  verifyVenmoTip,
   syncLibrary,
   testConnection,
   queueSize,
@@ -119,6 +120,7 @@ let pendingTrackSince = 0;
 let lastPollError = "";
 let isQuitting = false;
 let pendingRequestIds = new Set<string>();
+let lastHolidayPayments = "";
 let flaggedShoutoutIds = new Set<string>();
 let requestsPollerInitialized = false;
 let showKontrolReader: ShowKontrolReader | null = null;
@@ -770,10 +772,14 @@ async function pollRequestsOnce(): Promise<void> {
     }
     flaggedShoutoutIds = newFlaggedIds;
 
+    const holidayPayments = pending.filter(r => r.holidayNight)
+      .map(r => r.requestId + "=" + r.paymentStatus).sort().join("|");
     const changed =
+      lastHolidayPayments !== holidayPayments ||
       status.pendingRequestsCount !== pending.length ||
       status.flaggedShoutoutsCount !== flagged.length;
 
+    lastHolidayPayments = holidayPayments;
     status.pendingRequestsCount = pending.length;
     status.flaggedShoutoutsCount = flagged.length;
     requestsPollerInitialized = true;
@@ -1385,7 +1391,32 @@ ipcMain.handle("fetch-requests", async (_e, statusFilter?: string) => {
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
     log.error("Failed to fetch requests:", message);
-    return [];
+    throw new Error("Request queue unavailable.");
+  }
+});
+
+let confirmingTip = false;
+ipcMain.handle("verify-venmo-tip", async (event, requestId: string, cents: number) => {
+  const win = mainWindow;
+  const active = () => !isQuitting && win && win === mainWindow && !win.isDestroyed()
+    && event.sender === win.webContents && event.senderFrame === win.webContents.mainFrame;
+  if (!win || !active() || confirmingTip) return false;
+  confirmingTip = true;
+  try {
+    return await verifyVenmoTip(requestId, cents, async row => {
+      if (!active()) return false;
+      const clean = (value?: string) => String(value ?? "").replace(/[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/g, " ").trim().slice(0, 90);
+      const song = [clean(row.songTitle), clean(row.artistName)].filter(Boolean).join(" — ");
+      const answer = await dialog.showMessageBox(win, {
+        type: "question", title: "Gaslight · Verify tip", buttons: ["Cancel", "Confirm received"],
+        defaultId: 0, cancelId: 0,
+        message: `Did you receive $${(cents / 100).toFixed(2)} in Venmo?`,
+        detail: `${song}\n\nMatch this request to a separate payment in Venmo. Confirming can raise the minimum for new requests. You’ll approve the song separately.`,
+      });
+      return answer.response === 1 && !!active();
+    });
+  } finally {
+    confirmingTip = false;
   }
 });
 
@@ -1423,10 +1454,7 @@ ipcMain.handle("fetch-event-status", async () => {
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
     log.error("Failed to fetch event status:", message);
-    return {
-      genreVotes: { hip_hop: 0, country: 0, edm: 0, alternative_rock: 0, total: 0 },
-      fireSaleActive: false,
-    };
+    throw new Error("Event status unavailable.");
   }
 });
 
